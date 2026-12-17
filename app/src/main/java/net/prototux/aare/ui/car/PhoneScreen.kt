@@ -4,10 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CallLog
-import android.provider.ContactsContract
-import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.telephony.TelephonyManager
-import android.text.format.DateUtils
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -59,7 +56,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import net.prototux.aare.R
 import net.prototux.aare.car.Calls
-import net.prototux.aare.car.VoipApp
 import net.prototux.aare.car.VoipCalls
 import net.prototux.aare.car.VoipTarget
 import net.prototux.aare.host.CarRuntime
@@ -68,10 +64,7 @@ import net.prototux.aare.media.Placeholder
 import net.prototux.aare.ui.theme.LocalCarColors
 import net.prototux.aare.ui.theme.LocalCarDimens
 
-/** One number to call: a recent call or a contact, or a contact through a calling app ([voip]). */
-internal data class Callee(val name: String, val number: String, val detail: String, val type: Int = 0, val voip: VoipTarget? = null)
-
-private enum class PhoneTab(val labelRes: Int) { RECENTS(R.string.phone_tab_recents), CONTACTS(R.string.phone_tab_contacts), KEYPAD(R.string.phone_tab_keypad) }
+internal enum class PhoneTab(val labelRes: Int) { RECENTS(R.string.phone_tab_recents), CONTACTS(R.string.phone_tab_contacts), KEYPAD(R.string.phone_tab_keypad) }
 
 private val PERMISSIONS = listOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_CALL_LOG,
     Manifest.permission.READ_CONTACTS, Manifest.permission.READ_PHONE_STATE)
@@ -118,11 +111,11 @@ internal fun PhoneScreen(runtime: CarRuntime, modifier: Modifier) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (if (driving && tab == PhoneTab.KEYPAD) PhoneTab.RECENTS else tab) {
                 PhoneTab.RECENTS -> {
-                    val recents by produceState<List<Callee>?>(null, reload) { value = withContext(Dispatchers.IO) { recents(context) } }
+                    val recents by produceState<List<Callee>?>(null, reload) { value = withContext(Dispatchers.IO) { recents(context).orEmpty() } }
                     CalleeList(recents, stringResource(R.string.phone_no_recent_calls), call)
                 }
                 PhoneTab.CONTACTS -> {
-                    val contacts by produceState<List<Callee>?>(null, reload) { value = withContext(Dispatchers.IO) { contacts(context) } }
+                    val contacts by produceState<List<Callee>?>(null, reload) { value = withContext(Dispatchers.IO) { contacts(context).orEmpty() } }
                     CalleeList(contacts, stringResource(R.string.phone_no_contacts), call)
                 }
                 PhoneTab.KEYPAD -> Keypad { number -> call(Callee("", number, "")) }
@@ -235,80 +228,4 @@ private fun Keypad(onCall: (String) -> Unit) {
             }
         }
     }
-}
-
-// ---------------------------------------------------------------- call history and contacts
-
-private fun recents(context: Context): List<Callee> = runCatching {
-    val out = ArrayList<Callee>()
-    val seen = HashSet<String>()
-    context.contentResolver.query(CallLog.Calls.CONTENT_URI,
-        arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.TYPE, CallLog.Calls.DATE),
-        null, null, "${CallLog.Calls.DATE} DESC")?.use { c ->
-        while (c.moveToNext() && out.size < 30) {
-            // Withheld and unknown callers have an empty number, not null: nothing to call back.
-            val number = c.getString(0)?.takeIf { it.isNotBlank() } ?: continue
-            if (!seen.add(number)) continue
-            val ago = DateUtils.getRelativeTimeSpanString(c.getLong(3), System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
-            out += Callee(c.getString(1).orEmpty(), number, ago, c.getInt(2))
-        }
-    }
-    out
-}.getOrDefault(emptyList())
-
-/**
- * Favourite (starred) contacts, or all of them if there are none: their phone numbers, and their
- * calls through the calling apps that can take them ([VoipCalls.available]).
- */
-private fun contacts(context: Context): List<Callee> = runCatching {
-    val apps = VoipCalls.available(context)
-    val mimeTypes = listOf(Phone.CONTENT_ITEM_TYPE) + VoipCalls.CALL_MIME_TYPES.filterValues { it in apps }.keys
-    val inMimeTypes = "${ContactsContract.Data.MIMETYPE} IN (${mimeTypes.joinToString { "?" }})"
-    fun query(starred: Boolean): List<Callee> {
-        val rows = ArrayList<ContactRow>()
-        context.contentResolver.query(ContactsContract.Data.CONTENT_URI,
-            arrayOf(ContactsContract.Data.DISPLAY_NAME, ContactsContract.Data.MIMETYPE, ContactsContract.Data._ID,
-                ContactsContract.Data.RAW_CONTACT_ID, Phone.NUMBER, Phone.TYPE, Phone.LABEL),
-            if (starred) "$inMimeTypes AND ${ContactsContract.Data.STARRED} = 1" else inMimeTypes, mimeTypes.toTypedArray(),
-            "${ContactsContract.Data.DISPLAY_NAME} COLLATE NOCASE ASC")?.use { c ->
-            while (c.moveToNext()) {
-                val mime = c.getString(1) ?: continue
-                val type = if (mime == Phone.CONTENT_ITEM_TYPE) Phone.getTypeLabel(context.resources, c.getInt(5), c.getString(6)).toString() else ""
-                rows += ContactRow(c.getString(0).orEmpty(), mime, c.getLong(2), c.getLong(3), c.getString(4), type)
-            }
-        }
-        return contactCallees(rows, apps)
-    }
-    query(starred = true).ifEmpty { query(starred = false) }
-}.getOrDefault(emptyList())
-
-/** A contact data row: a phone number ([typeLabel] its type), or a calling app's row for the contact. */
-internal data class ContactRow(val name: String, val mimeType: String, val dataId: Long, val rawContactId: Long, val data1: String?, val typeLabel: String = "")
-
-/**
- * The car's contact list from the contacts' [rows] (sorted by name): their phone numbers, and
- * their calls through [apps] (by package; other apps' rows are left out). A calling app keeps its own
- * copy of the contact, with the phone number it calls: that number is shown with the app's name.
- * Duplicates (same name and digits, and app) go, and the list stops at [limit].
- */
-internal fun contactCallees(rows: List<ContactRow>, apps: Map<String, VoipApp>, limit: Int = 200): List<Callee> {
-    val phoneOfRawContact = rows.filter { it.mimeType == Phone.CONTENT_ITEM_TYPE && !it.data1.isNullOrBlank() }
-        .associate { it.rawContactId to it.data1!! }
-    val out = ArrayList<Callee>()
-    val seen = HashSet<String>()
-    for (r in rows) {
-        if (out.size >= limit) break
-        if (r.mimeType == Phone.CONTENT_ITEM_TYPE) {
-            val number = r.data1?.takeIf { it.isNotBlank() } ?: continue
-            if (!seen.add(r.name + number.filter(Char::isDigit))) continue
-            out += Callee(r.name, number, "${r.typeLabel} · $number")
-        } else {
-            val app = VoipCalls.CALL_MIME_TYPES[r.mimeType]?.let(apps::get) ?: continue
-            // the app's own row holds an id of its own ("123@s.example.net"), not something to show
-            val number = phoneOfRawContact[r.rawContactId] ?: r.data1?.substringBefore('@')?.takeIf { it.isNotBlank() } ?: continue
-            if (!seen.add(app.packageName + r.name + number.filter(Char::isDigit))) continue
-            out += Callee(r.name, number, "${app.label} · $number", voip = VoipTarget(r.dataId, r.mimeType, app))
-        }
-    }
-    return out
 }

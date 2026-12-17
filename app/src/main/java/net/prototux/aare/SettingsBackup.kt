@@ -91,6 +91,12 @@ object SettingsBackup {
         "head_unit_server_mirror", // the phone's screen to an unauthenticated server peer
         "hu_server_localhost", // the server to any app on the phone
         "ignore_driving", // passenger mode: lifts the driving restrictions
+        "allow_shizuku_mix", // whole-device capture requires local consent
+        "aura_album", "aura_background", "featured_photos", // photo picker grants belong to this installation
+        "aura_voice_inputs", "aura_voice_context", "aura_suggestions", // OpenAI consent is local to this device
+        "aura_youtube_app", // showing a signed-in account on the car screen needs local consent
+        "aura_messages", "aura_app_messages", "aura_sms_history", // private notifications on the parked display require local consent
+        "aura_navigation", // Mapbox location consent belongs to this installation
         "root_audio", // capture through su, granted in the audio settings
         "standalone_apps", // phone apps on the car screen through root or Shizuku, behind a warning
         "cert_auto_update", // a daily request to a third-party repository, replacing the certificate

@@ -236,6 +236,7 @@ class CarAppConnection(
         cleanup()
         unbind()
         status = Status.IDLE
+        template = null
     }
 
     /** Pushes a new screen configuration (night mode or size changed). */
@@ -302,6 +303,7 @@ class CarAppConnection(
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            if (!bound) return
             runCatching { binder.linkToDeath({ main.post { onAppDied() } }, 0) }
             val app = ICarApp.Stub.asInterface(binder)
             carApp = app
@@ -463,17 +465,21 @@ class CarAppConnection(
      * connection with an explanation.
      */
     private fun call(name: String, onSuccess: ((Any?) -> Unit)? = null, block: (IOnDoneCallback) -> Unit) {
+        val session = carApp
         val cb = object : IOnDoneCallback.Stub() {
-        override fun getInterfaceVersion(): Int = IOnDoneCallback.VERSION
+            override fun getInterfaceVersion(): Int = IOnDoneCallback.VERSION
 
             override fun onSuccess(response: Bundleable?) {
-                val value = runCatching { response?.get() }.getOrElse { e -> main.post { onFailure(name, e.toString()) }; return }
-                main.post { onSuccess?.invoke(value) }
+                val value = runCatching { response?.get() }.getOrElse { e ->
+                    main.post { if (session === carApp) onFailure(name, e.toString()) }
+                    return
+                }
+                main.post { if (session === carApp) onSuccess?.invoke(value) }
             }
 
             override fun onFailure(response: Bundleable) {
                 val msg = runCatching { (response.get() as FailureResponse).stackTrace }.getOrDefault("unknown error")
-                main.post { onFailure(name, msg) }
+                main.post { if (session === carApp) onFailure(name, msg) }
             }
         }
         try {

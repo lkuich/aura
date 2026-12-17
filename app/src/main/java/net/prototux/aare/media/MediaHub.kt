@@ -26,7 +26,16 @@ data class PlaybackInfo(
     val durationMs: Long,
     /** SystemClock.elapsedRealtime() when positionMs was sampled, to extrapolate progress. */
     val sampledAtMs: Long,
-)
+    val mediaId: String? = null,
+    val speed: Float = 1f,
+) {
+    // Aura, 2026-12-16. Use the provider's playback rate for long episodes and relative seeks.
+    fun positionAt(nowMs: Long): Long {
+        val rate = speed.takeIf { it.isFinite() && it >= 0f } ?: 1f
+        val advance = if (playing) (nowMs - sampledAtMs).coerceAtLeast(0) * rate.toDouble() else 0.0
+        return (positionMs + advance).toLong().coerceIn(0, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
+    }
+}
 
 /**
  * Media side of the car: discovery, one connection to the active media app, transport controls,

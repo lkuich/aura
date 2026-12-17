@@ -77,6 +77,8 @@ import net.prototux.aare.PinnedHeadUnits
 import net.prototux.aare.audio.AudioPolicySource
 import net.prototux.aare.audio.CaptureMethod
 import net.prototux.aare.audio.CaptureMethods
+import net.prototux.aare.BuildConfig
+import rikka.shizuku.Shizuku
 import net.prototux.aare.audio.CarAudioOut
 import net.prototux.aare.audio.CarMicForApps
 import net.prototux.aare.audio.PcmSource
@@ -120,8 +122,11 @@ class CarSession(
     echoHeadUnitVersion: Boolean = false,
 ) : AapSession.Callbacks {
 
+    enum class AudioRoute { WAITING, READY, MIXED, NEEDS_CONSENT, UNAVAILABLE }
+
     interface Listener {
-        fun onStatus(session: CarSession, status: String)
+        fun onAudioRoute(session: CarSession, route: AudioRoute)
+        fun onStatus(session: CarSession, status: String, projecting: Boolean = false)
         /**
          * [certificateRefusal] is set when the head unit refused the phone's certificate,
          * [pinRefusal] when the phone refused the head unit's.
@@ -192,7 +197,39 @@ class CarSession(
     @Volatile var videoDescription: String = ""
         private set
 
+    // Replay only primary channels whose setup already ran, never an unconfigured sink.
+    private val configuredAudio = linkedSetOf<AudioChannel>()
+    private val shizukuReady = Shizuku.OnBinderReceivedListener { main.post { resumeAudio() } }
+    private val shizukuPermission = Shizuku.OnRequestPermissionResultListener { _, result ->
+        if (result == android.content.pm.PackageManager.PERMISSION_GRANTED) main.post { resumeAudio() }
+    }
+
+    private fun resumeAudio() {
+        if (closed || configuredAudio.isEmpty() || audioOuts.isNotEmpty() ||
+            !settings.carAudio || !CaptureMethods.shizukuAvailable()) return
+        DiagLog.add("car audio: Shizuku authorized, retrying configured channels")
+        configuredAudio.filter { it.ready }.forEach { startAudio(it) }
+    }
+
+    // A running shell helper can outlive its manager. Stop its streams on binder death.
+    private val shizukuDied = Shizuku.OnBinderDeadListener {
+        main.post {
+            if (!closed) {
+                audioOuts.values.forEach { it.stop() }
+                audioOuts.clear()
+                failedCapture.clear()
+                if (configuredAudio.isNotEmpty()) DiagLog.add("car audio: Shizuku disconnected")
+                listener.onAudioRoute(this, AudioRoute.UNAVAILABLE)
+            }
+        }
+    }
+
     fun start() {
+        if (BuildConfig.AURA_DASHBOARD && Build.VERSION.SDK_INT >= 31) {
+            Shizuku.addBinderDeadListener(shizukuDied)
+            Shizuku.addBinderReceivedListener(shizukuReady)
+            Shizuku.addRequestPermissionResultListener(shizukuPermission)
+        }
         // The head unit is waiting for our version answer: start the protocol before the UI work.
         aap.start()
         runtime.microphone = { sink, stopped -> micRouter.open(sink, stopped) }
@@ -381,6 +418,7 @@ class CarSession(
                 ch.touchScreen?.let { touchSize = it.width to it.height }
                 setUpInput(ch)
                 channels += ch
+                if (BuildConfig.AURA_DASHBOARD) DiagLog.add("car advertises keys: ${ch.keycodes.joinToString()}")
                 DiagLog.add("input: display ${s.inputSourceService.displayId} panel ${ch.touchScreen?.let { "${it.width}x${it.height}" } ?: "none"} of ${inputServices.size} service(s)")
             }
         }
@@ -409,7 +447,7 @@ class CarSession(
             DiagLog.add("car bluetooth: announcing the phone again, session running (vehicles.json)")
         main.post {
             if (closed) return@post
-            listener.onStatus(this, context.getString(R.string.notif_status_projecting_to, headUnitName))
+            listener.onStatus(this, context.getString(R.string.notif_status_projecting_to, headUnitName), projecting = true)
             navStatus?.let { navBridge = NavStatusBridge(it, { m, w, h -> turnImage(m, w, h) }, ::png, turnIcons::png) }
             navBridge?.updatePhone(runtime.ui.phoneGuidance)
             // A route that started before the session was running still gets the focus.
@@ -419,13 +457,16 @@ class CarSession(
                 drivingMode.onMessage(m.key, m.group)
                 if (!m.group || settings.groupMessages) {
                     runtime.remember(m.title, m.text, m.icon, m.actions)
-                    if (settings.messageBanners) runtime.notice(m.title, m.text, m.icon, 10_000, m.actions, message = true)
+                    if (settings.messageBanners) runtime.notice(m.title, m.text, m.icon, 10_000, m.actions, message = m)
                     if (settings.readMessagesAloud) m.readAloud()
                 }
             }
             if (settings.resumeMedia) runtime.resumeMedia()
             startPlaybackStatus()
-            phoneBridge = PhoneStatusBridge(context, aap, phoneStatus).also { it.start() }
+            phoneBridge = PhoneStatusBridge(context, aap, phoneStatus).also {
+                runtime.phoneStatus = it
+                it.start()
+            }
             if (settings.callsOnPhoneSpeaker) callSpeaker = CallSpeaker(context).also { it.start() }
             applyPhoneAppsMic()
             settings.registerListener(phoneAppsMicSetting)
@@ -473,13 +514,26 @@ class CarSession(
             // pauses the car causes.
             notification.unsolicited && state == AudioFocusStateType.AUDIO_FOCUS_STATE_GAIN_TRANSIENT_GUIDANCE_ONLY &&
                 quirks?.pauseOnGuidanceOnly != false -> main.post {
+                runtime.ui.youtube?.close()
+                if (auraHub?.interruption?.loseFocus(auraHub.current.value, true) == true) {
+                    pausedByCar = false
+                    pausedForGuidance = true
+                    return@post
+                }
                 if (media.playback.value?.playing == true) { pausedByCar = true; pausedForGuidance = true }
                 media.pause()
             }
             // The car took the audio (radio, a call...): pause the phone's media like Android Auto
             // does, and play again when a transient loss ends.
             notification.unsolicited && (state == AudioFocusStateType.AUDIO_FOCUS_STATE_LOSS || state == AudioFocusStateType.AUDIO_FOCUS_STATE_LOSS_TRANSIENT) -> main.post {
-                pausedByCar = state == AudioFocusStateType.AUDIO_FOCUS_STATE_LOSS_TRANSIENT && media.playback.value?.playing == true
+                val transient = state == AudioFocusStateType.AUDIO_FOCUS_STATE_LOSS_TRANSIENT
+                runtime.ui.youtube?.close()
+                if (auraHub?.interruption?.loseFocus(auraHub.current.value, transient) == true) {
+                    pausedByCar = false
+                    pausedForGuidance = false
+                    return@post
+                }
+                pausedByCar = transient && media.playback.value?.playing == true
                 pausedForGuidance = false
                 media.pause()
             }
@@ -488,6 +542,7 @@ class CarSession(
             // pause for navigation voice: the car often hands the sound back by answering the
             // prompt's own requests, and the music would stay paused for the rest of the drive.
             state == AudioFocusStateType.AUDIO_FOCUS_STATE_GAIN || state == AudioFocusStateType.AUDIO_FOCUS_STATE_GAIN_MEDIA_ONLY -> main.post {
+                auraHub?.interruption?.gainFocus(auraHub.current.value, resumesAfterCarPause(notification.unsolicited, pausedForGuidance))
                 if (pausedByCar) {
                     val resume = resumesAfterCarPause(notification.unsolicited, pausedForGuidance)
                     pausedByCar = false
@@ -503,6 +558,7 @@ class CarSession(
      * voice), to resume on the car's next gain (main thread).
      */
     private var pausedByCar = false
+    private val auraHub = (media as? net.prototux.aare.media.DefaultMediaHub)?.takeIf { BuildConfig.AURA_DASHBOARD }
     /** [pausedByCar] by the car keeping only navigation voice (main thread). */
     private var pausedForGuidance = false
 
@@ -556,6 +612,7 @@ class CarSession(
         override fun onVideoFocus(projected: Boolean) {
             DiagLog.add("video focus: ${if (projected) "projected" else "native"}")
             main.post {
+                runtime.voice.projected = projected
                 encoder?.setSuspended(!projected)
                 // The encoder was paused while the car showed its own screen: time the stall check from here.
                 lastFrameMs = SystemClock.elapsedRealtime()
@@ -852,6 +909,21 @@ class CarSession(
     /** HOME goes to the dashboard; held, it hands the screen back to the car. */
     private val homeKey = LongPressKey(onPress = { runtime.actions.goHome() }, onLongPress = ::exitToCar)
 
+    // Aura, 2026-12-16. Head units can forward MODE as a media shortcut or a transport key.
+    private val wheelKeys = if (!BuildConfig.AURA_DASHBOARD) emptyMap() else buildMap {
+        for (code in listOf(KeyEvent.KEYCODE_SEARCH, KeyEvent.KEYCODE_VOICE_ASSIST, KeyEvent.KEYCODE_ASSIST)) {
+            put(code, LongPressKey(runtime::assistant, runtime::assistant))
+        }
+        for (code in listOf(KeyEvent.KEYCODE_BUTTON_MODE, KEYCODE_MEDIA)) {
+            put(code, LongPressKey(::openMedia, media::pause))
+        }
+        put(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, LongPressKey(media::playPause, media::pause))
+    }
+
+    private fun openMedia() {
+        runtime.ui.app(runtime.ui.activeMediaAppId)?.let(runtime.actions::openApp)
+    }
+
     /**
      * `Settings.carKeyMap` and the codes of `Settings.carKeysSeen`, kept here: [onKey] runs on
      * every press and every release, and decoding both string sets each time is waste. Refreshed
@@ -879,7 +951,7 @@ class CarSession(
         // play as the session starts): acting on it would start the music the driver didn't ask
         // for, and over whatever the car was playing. The driver's own presses come once the
         // screen is up.
-        if (display == null && code in MEDIA_KEYS) {
+        if (display == null && (code in MEDIA_KEYS || code in wheelKeys)) {
             if (!down) DiagLog.add("ignoring ${KeyEvent.keyCodeToString(code)} from the car: no car screen yet")
             return
         }
@@ -893,6 +965,11 @@ class CarSession(
             if (!down) performCarKeyAction(action)
             return
         }
+        wheelKeys[code]?.let {
+            if (down && longPress) DiagLog.add("car key ${KeyEvent.keyCodeToString(code)} held")
+            it.onKey(down, longPress, key.repeat)
+            return
+        }
         when (code) {
             KeyEvent.KEYCODE_HOME -> homeKey.onKey(down, key.longPress)
             KeyEvent.KEYCODE_BACK -> if (!down) back()
@@ -900,9 +977,9 @@ class CarSession(
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> if (!down) media.playPause()
             KeyEvent.KEYCODE_MEDIA_PLAY -> if (!down && runtime.ui.nowPlaying?.playing != true) media.playPause()
             KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> if (!down) media.pause()
-            KeyEvent.KEYCODE_MEDIA_NEXT -> if (!down) media.next()
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (!down) media.previous()
-            KEYCODE_MEDIA -> if (!down) runtime.ui.app(runtime.ui.activeMediaAppId)?.let(runtime.actions::openApp)
+            KeyEvent.KEYCODE_MEDIA_NEXT -> if (!down) performCarKeyAction(CarKeyAction.NEXT)
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (!down) performCarKeyAction(CarKeyAction.PREVIOUS)
+            KEYCODE_MEDIA -> if (!down) openMedia()
             KEYCODE_NAVIGATION, KEYCODE_TURN_CARD -> if (!down) runtime.ui.app(runtime.ui.activeNavAppId)?.let(runtime.actions::openApp)
             // The car's dedicated Phone button opens the phone app; the Call/Endcall keys answer and hang up.
             KEYCODE_TEL -> if (!down) runtime.ui.app(CarRuntime.PHONE_ID)?.let(runtime.actions::openApp)
@@ -932,10 +1009,10 @@ class CarSession(
             CarKeyAction.BACK -> back()
             CarKeyAction.ASSISTANT -> runtime.assistant()
             CarKeyAction.PLAY_PAUSE -> media.playPause()
-            CarKeyAction.NEXT -> media.next()
-            CarKeyAction.PREVIOUS -> media.previous()
+            CarKeyAction.NEXT -> auraHub?.wheelSkip(forward = true, runtime.ui.music?.track) ?: media.next()
+            CarKeyAction.PREVIOUS -> auraHub?.wheelSkip(forward = false, runtime.ui.music?.track) ?: media.previous()
             CarKeyAction.OPEN_NAVIGATION -> runtime.ui.app(runtime.ui.activeNavAppId)?.let(runtime.actions::openApp)
-            CarKeyAction.OPEN_MEDIA -> runtime.ui.app(runtime.ui.activeMediaAppId)?.let(runtime.actions::openApp)
+            CarKeyAction.OPEN_MEDIA -> openMedia()
             CarKeyAction.OPEN_PHONE -> runtime.ui.app(CarRuntime.PHONE_ID)?.let(runtime.actions::openApp)
             CarKeyAction.NOTHING -> Unit
         }
@@ -997,7 +1074,11 @@ class CarSession(
             if (!settings.carAudio) return
             if (channel.streamType != AudioStreamType.AUDIO_STREAM_MEDIA && channel.streamType != AudioStreamType.AUDIO_STREAM_GUIDANCE) return
             if (!isPrimary(channel)) return
-            main.post { startAudio(channel) }
+            main.post {
+                if (closed) return@post
+                if (BuildConfig.AURA_DASHBOARD) configuredAudio.add(channel)
+                startAudio(channel)
+            }
         }
         override fun onUnderflow(channel: AudioChannel) { if (isPrimary(channel)) audioOuts[channel.streamType]?.onUnderflow() }
     }
@@ -1041,12 +1122,16 @@ class CarSession(
             }
             CaptureMethod.SHIZUKU -> when {
                 guidance -> return
-                CaptureMethods.shizukuAvailable() -> ShizukuSource(context, rate, ch)
+                BuildConfig.AURA_DASHBOARD || CaptureMethods.shizukuAvailable() -> ShizukuSource(context, rate, ch)
                 else -> SuSource(context, rate, ch)
             }
             CaptureMethod.PLAYBACK_CAPTURE -> if (guidance || p == null) return else PlaybackCaptureSource(p, rate, ch)
             null -> {
-                if (!guidance) runtime.notice(context.getString(R.string.audio_settings_title), context.getString(R.string.audio_notice_setup_hint))
+                if (BuildConfig.AURA_DASHBOARD) {
+                    val needsConsent = CaptureMethod.SHIZUKU_POLICY in failedCapture &&
+                        !settings.allowShizukuMix && CaptureMethods.shizukuAvailable()
+                    listener.onAudioRoute(this, if (needsConsent) AudioRoute.NEEDS_CONSENT else AudioRoute.UNAVAILABLE)
+                } else if (!guidance) runtime.notice(context.getString(R.string.audio_settings_title), context.getString(R.string.audio_notice_setup_hint))
                 return
             }
         }
@@ -1055,7 +1140,14 @@ class CarSession(
         lateinit var out: CarAudioOut
         val silence = StartSilence.configured(wireless, guidance, aap.headUnitVersion?.first,
             vehicleOverride?.wifiMediaStartSilence, vehicleOverride?.wifiGuidanceStartSilence)
-        out = CarAudioOut(source, channel, if (guidance) guidanceFocus else mediaFocusRequests, silence, onFailed = {
+        out = CarAudioOut(source, channel, if (guidance) guidanceFocus else mediaFocusRequests, silence, onStarted = {
+            if (BuildConfig.AURA_DASHBOARD && !guidance) main.post {
+                if (!closed && audioOuts[channel.streamType] === out) {
+                    DiagLog.add("car audio: media capture started via ${method.label}")
+                    listener.onAudioRoute(this, if (method == CaptureMethod.SHIZUKU) AudioRoute.MIXED else AudioRoute.READY)
+                }
+            }
+        }, onFailed = {
             main.post {
                 // Only if it's still this stream's output: a late failure (a slow Shizuku bind
                 // giving up after teardown, or after a replacement) must not start a capture
@@ -1305,6 +1397,12 @@ class CarSession(
 
     private fun teardown() {
         closed = true
+        if (BuildConfig.AURA_DASHBOARD && Build.VERSION.SDK_INT >= 31) {
+            Shizuku.removeBinderDeadListener(shizukuDied)
+            Shizuku.removeBinderReceivedListener(shizukuReady)
+            Shizuku.removeRequestPermissionResultListener(shizukuPermission)
+            configuredAudio.clear()
+        }
         btPairing?.privileged = null
         autoPair?.stop(); autoPair = null
         settings.unregisterListener(carKeyPrefsListener)

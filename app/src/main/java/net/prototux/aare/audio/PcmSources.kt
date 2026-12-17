@@ -50,6 +50,14 @@ enum class CaptureMethod(val label: String, @StringRes val title: Int) {
     PLAYBACK_CAPTURE("Screen-capture permission", R.string.audio_method_playback_capture),
 }
 
+/** The mixed stream captures the entire device, so it needs separate consent. */
+internal fun auraCapture(available: Boolean, allowMix: Boolean, failed: Set<CaptureMethod>): CaptureMethod? = when {
+    !available -> null
+    CaptureMethod.SHIZUKU_POLICY !in failed -> CaptureMethod.SHIZUKU_POLICY
+    allowMix && CaptureMethod.SHIZUKU !in failed -> CaptureMethod.SHIZUKU
+    else -> null
+}
+
 object CaptureMethods {
     /** Usages of the car's media channel and of its guidance channel, as Android Auto splits them. */
     val MEDIA_USAGES = intArrayOf(AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME, AudioAttributes.USAGE_UNKNOWN)
@@ -90,6 +98,7 @@ object CaptureMethods {
 
     /** The best method available now, skipping [exclude] (methods that already failed). */
     fun best(context: Context, projection: MediaProjection?, exclude: Set<CaptureMethod> = emptySet()): CaptureMethod? = when {
+        BuildConfig.AURA_DASHBOARD -> auraCapture(shizukuAvailable(), Settings(context).allowShizukuMix, exclude)
         CaptureMethod.AUDIO_POLICY !in exclude && audioPolicyAvailable(context) -> CaptureMethod.AUDIO_POLICY
         CaptureMethod.SHIZUKU_POLICY !in exclude && shizukuAvailable() -> CaptureMethod.SHIZUKU_POLICY
         // Not while Shizuku runs: its methods come first, and its fallback stays as it was.

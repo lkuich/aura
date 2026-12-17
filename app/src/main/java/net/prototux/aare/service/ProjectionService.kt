@@ -43,6 +43,7 @@ import net.prototux.aare.KnownHeadUnits
 import net.prototux.aare.PinnedHeadUnits
 import net.prototux.aare.R
 import net.prototux.aare.Settings
+import net.prototux.aare.BuildConfig
 import net.prototux.aare.aap.CertificateRefusal
 import net.prototux.aare.aap.PinRefusal
 import net.prototux.aare.aap.Transport
@@ -82,6 +83,10 @@ class ProjectionService : Service() {
     data class State(
         val running: Boolean = false,
         val connected: Boolean = false,
+        val projecting: Boolean = false,
+        val connectingWireless: Boolean = false,
+        val link: String = "",
+        val audioRoute: CarSession.AudioRoute = CarSession.AudioRoute.WAITING,
         val status: String = "Not connected",
         val headUnit: String = "",
         val video: String = "",
@@ -89,6 +94,7 @@ class ProjectionService : Service() {
         val certificate: String = "",
         val audioCapture: Boolean = false,
         val lastError: String? = null,
+        val authenticationError: String? = null,
         /** The last head unit certificate refused as not trusted yet (new or changed), for the Trust button. */
         val pendingTrust: PinRefusal? = null,
     )
@@ -206,7 +212,9 @@ class ProjectionService : Service() {
         projection?.stop()
         wakeLock?.takeIf { it.isHeld }?.release()
         scope.cancel()
-        _state.value = State()
+        // USB can go idle before the owner has reviewed a refused certificate.
+        _state.update { if (BuildConfig.AURA_DASHBOARD) State(pendingTrust = it.pendingTrust,
+            authenticationError = it.authenticationError) else State() }
         super.onDestroy()
     }
 
@@ -280,7 +288,7 @@ class ProjectionService : Service() {
         }
         lastWirelessAddress = address
         log("wireless: connecting to ${name ?: address}")
-        _state.update { it.copy(status = getString(R.string.notif_status_connecting_wirelessly)) }
+        _state.update { it.copy(connectingWireless = true, lastError = null, authenticationError = null, status = getString(R.string.notif_status_connecting_wirelessly)) }
         wirelessJob = scope.launch {
             // Right after the Bluetooth link comes up some cars accept the connection but don't
             // start Android Auto yet (the Mach-E hangs up after a few silent seconds, #74); a
@@ -309,7 +317,7 @@ class ProjectionService : Service() {
                         if (session == null) continue
                         return@launch
                     }
-                    _state.update { it.copy(status = getString(R.string.notif_status_not_connected), lastError = e.message) }
+                    _state.update { it.copy(connectingWireless = false, status = getString(R.string.notif_status_not_connected), lastError = e.message) }
                     return@launch
                 }
             }
@@ -390,7 +398,7 @@ class ProjectionService : Service() {
                 reconnectsUsed = attempt
                 log("wireless: the link to the car dropped; reconnecting in ${wait / 1000} s ($attempt/${WirelessReconnect.ATTEMPTS})")
                 val status = getString(R.string.notif_status_reconnecting, attempt, WirelessReconnect.ATTEMPTS)
-                _state.update { it.copy(status = status) }
+                _state.update { it.copy(status = status, connectingWireless = true) }
                 updateNotification(status)
                 delay(wait)
                 if (session == null && !reconnectWanted(address, linkDropped = true)) { endReconnecting("the car went away or wireless was turned off"); return@launch }
@@ -414,7 +422,7 @@ class ProjectionService : Service() {
         if (!wasReconnecting) return
         why?.let { log("wireless: not reconnecting: $it") }
         if (session == null) {
-            _state.update { it.copy(status = getString(R.string.notif_status_not_connected)) }
+            _state.update { it.copy(connectingWireless = false, status = getString(R.string.notif_status_not_connected)) }
             updateNotification(getString(R.string.notif_status_not_connected))
             scheduleIdleStop()
         }
@@ -496,7 +504,7 @@ class ProjectionService : Service() {
         if (wirelessJob?.isActive == true) {
             log("wireless: turned off, cancelling the connection")
             wirelessJob?.cancel()
-            if (session == null) _state.update { it.copy(status = getString(R.string.notif_status_not_connected)) }
+            if (session == null) _state.update { it.copy(connectingWireless = false, status = getString(R.string.notif_status_not_connected)) }
             scheduleIdleStop()
         }
         val s = session?.takeIf { wirelessProjection } ?: return
@@ -628,21 +636,30 @@ class ProjectionService : Service() {
         val s = CarSession(this, transport, cert.identity, settings, media, { projection }, wireless, peerKey, trustOnFirstUse, sessionListener, mirror,
             echoHeadUnitVersion = wirelessHandshake == WirelessHandshake.ADAPTER)
         session = s
-        _state.update { it.copy(connected = true, transport = transport.name, certificate = cert.name, lastError = null) }
+        _state.update { it.copy(connected = true, projecting = false, connectingWireless = false,
+            link = if (wirelessProjection) "Wireless" else if (wireless) "Desktop" else "USB",
+            headUnit = "", audioRoute = CarSession.AudioRoute.WAITING,
+            transport = transport.name, certificate = cert.name, lastError = null, authenticationError = null) }
         s.start()
     }
 
     private val sessionListener = object : CarSession.Listener {
-        override fun onStatus(session: CarSession, status: String) {
+        override fun onAudioRoute(session: CarSession, route: CarSession.AudioRoute) {
+            if (this@ProjectionService.session === session) _state.update { it.copy(audioRoute = route) }
+        }
+
+        override fun onStatus(session: CarSession, status: String, projecting: Boolean) {
+            if (this@ProjectionService.session !== session) return
             log(status)
             // The wireless handshake got this far: start with it next time (Wireless compatibility: Auto).
-            sessionHandshake?.takeIf { session.reachedServiceDiscovery && this@ProjectionService.session === session }?.let { (address, handshake) ->
+            sessionHandshake?.takeIf { session.reachedServiceDiscovery }?.let { (address, handshake) ->
                 sessionHandshake = null
                 settings.rememberWirelessHandshake(address, handshake)
             }
             // A head unit name comes with service discovery, after the phone accepted the head unit's
             // certificate: nothing is left to trust.
-            _state.update { it.copy(status = status, headUnit = session.headUnitName, video = session.videoDescription,
+            _state.update { it.copy(status = status, projecting = projecting, headUnit = if (BuildConfig.AURA_DASHBOARD) session.runtime.ui.headUnitName.ifBlank { session.headUnitName } else session.headUnitName,
+                video = session.videoDescription,
                 pendingTrust = it.pendingTrust.takeIf { session.headUnitName.isBlank() }) }
             updateNotification(status)
         }
@@ -705,7 +722,10 @@ class ProjectionService : Service() {
             }
             pinRefusal?.let { log("head unit ${it.peerKey} showed certificate SHA-256 ${it.fingerprint}") }
             log("disconnected: $why")
-            _state.update { it.copy(connected = false, status = getString(R.string.notif_status_not_connected), video = "", lastError = why.takeIf { r -> "stopped" !in r && "ended" !in r },
+            _state.update { it.copy(connected = false, projecting = false, audioRoute = CarSession.AudioRoute.WAITING, status = getString(R.string.notif_status_not_connected), video = "", lastError = why.takeIf { r -> "stopped" !in r && "ended" !in r },
+                authenticationError = certificateRefusal?.authStatus?.takeIf { status -> status != 0 }?.let { status ->
+                    if (datesRefused) why else "Phone certificate: ${it.certificate} · Status $status"
+                },
                 // A later attempt that fails otherwise (USB retries every few seconds) keeps the Trust button.
                 pendingTrust = pinRefusal ?: it.pendingTrust) }
             updateNotification(getString(R.string.notif_status_not_connected))
@@ -867,7 +887,7 @@ class ProjectionService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, ProjectionService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return notificationBuilder(this)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(getString(R.string.app_name))
+            .setContentTitle(applicationInfo.loadLabel(packageManager))
             .setContentText(shown)
             .setStyle(Notification.BigTextStyle().bigText(shown))
             .setContentIntent(open)
@@ -882,7 +902,7 @@ class ProjectionService : Service() {
      * public: once trusted, anyone holding that key can pose as that head unit (notif_trust_warning).
      */
     private fun notifyUntrusted(refusal: PinRefusal) {
-        val trust = PendingIntent.getBroadcast(this, TrustReceiver.NOTIFICATION_ID,
+        val trust = if (BuildConfig.AURA_DASHBOARD) null else PendingIntent.getBroadcast(this, TrustReceiver.NOTIFICATION_ID,
             Intent(this, TrustReceiver::class.java)
                 .putExtra(TrustReceiver.EXTRA_PEER_KEY, refusal.peerKey)
                 .putExtra(TrustReceiver.EXTRA_SHA256, refusal.fingerprint),
@@ -894,7 +914,11 @@ class ProjectionService : Service() {
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setAutoCancel(true)
-            .addAction(Notification.Action.Builder(null, getString(R.string.notif_action_trust), trust).build())
+            .apply {
+                if (trust == null) {
+                    setContentIntent(PendingIntent.getActivity(this@ProjectionService, 0, Intent(this@ProjectionService, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+                } else addAction(Notification.Action.Builder(null, getString(R.string.notif_action_trust), trust).build())
+            }
             .build())
     }
 
@@ -1027,6 +1051,10 @@ class ProjectionService : Service() {
          * Trust button; the next connection to that head unit goes through.
          */
         fun trust(context: Context, peerKey: String, sha256: String) {
+            if (BuildConfig.AURA_DASHBOARD) {
+                val pending = _state.value.pendingTrust ?: return
+                if (peerKey != pending.peerKey || sha256 != pending.fingerprint) return
+            }
             PinnedHeadUnits(context).add(peerKey, sha256)
             context.getSystemService(NotificationManager::class.java).cancel(TrustReceiver.NOTIFICATION_ID)
             _state.update { s -> s.copy(pendingTrust = null, lastError = s.lastError.takeIf { s.pendingTrust == null }) }

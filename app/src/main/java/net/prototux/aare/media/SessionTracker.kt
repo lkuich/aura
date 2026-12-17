@@ -184,7 +184,9 @@ internal class SessionSource(
                     ?: d.subtitle ?: "").toString(),
                 album = it.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: "",
                 art = artFor(it),
+                mediaId = d.mediaId,
                 playing = st == PlaybackState.STATE_PLAYING,
+                speed = ps?.playbackSpeed ?: 1f,
                 positionMs = (ps?.position ?: 0L).coerceAtLeast(0),
                 durationMs = it.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0),
                 // PlaybackState samples its position at lastPositionUpdateTime (elapsedRealtime)
@@ -213,6 +215,7 @@ internal class SessionSource(
         _state.value = SourceState(
             info = info,
             showPause = st in PLAYING_STATES,
+            isPodcast = md?.getString(MediaMetadata.METADATA_KEY_GENRE).equals("podcast", ignoreCase = true),
             canPrevious = actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L,
             canNext = actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L,
             reservePrevious = reservePrevious,
@@ -224,6 +227,7 @@ internal class SessionSource(
                 }
             },
             queue = queueOf(ps),
+            canSkipTo = actions and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM != 0L,
             error = error,
         )
     }
@@ -235,7 +239,9 @@ internal class SessionSource(
         val current = queue.indexOfFirst { it.queueId == active }.coerceAtLeast(0)
         val start = (current - 20).coerceAtLeast(0)
         return queue.subList(start, (start + 200).coerceAtMost(queue.size)).map {
-            QueueEntry(it.queueId, it.description.title?.toString().orEmpty(), it.description.subtitle?.toString().orEmpty(), it.queueId == active)
+            val d = it.description
+            QueueEntry(it.queueId, d.title?.toString().orEmpty(), d.subtitle?.toString().orEmpty(),
+                it.queueId == active, d.mediaId, d.iconBitmap, d.iconUri)
         }
     }
 
@@ -262,6 +268,7 @@ internal class SessionSource(
 
     // ------------------------------------------------------------- transport
 
+    override fun play() = controller.transportControls.play()
     override fun playPause() {
         if (controller.playbackState?.state in PLAYING_STATES) controller.transportControls.pause()
         else controller.transportControls.play()

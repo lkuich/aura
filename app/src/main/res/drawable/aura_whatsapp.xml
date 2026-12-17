@@ -1,0 +1,8 @@
+<!-- Aura, 2026-12-16. Dashboard artwork. See prototype/assets/CREDITS.txt for Lucide attribution. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.65" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M3.7 17.4A10 10 0 1 1 7 20.6L2 22Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M8.3 6.7c.5 0 .8.1 1 .6l1 2.4q.2.5-.9 1.6a8 8 0 0 0 3.8 3.5c.6-.6 1.1-1.7 1.7-1.4l2.3 1.1c.9.4.1 2.5-1.5 2.9-3.8 1-10.7-6.1-8.8-9.6.4-.7.9-1.1 1.4-1.1" />
+</vector>

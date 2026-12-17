@@ -9,8 +9,10 @@ internal class LongPressKey(private val onPress: () -> Unit, private val onLongP
     /** The long press already fired on a down: its up and further repeats do nothing. */
     private var longFired = false
 
-    fun onKey(down: Boolean, longPress: Boolean) {
+    fun onKey(down: Boolean, longPress: Boolean, repeat: Int = 0) {
         if (down) {
+            // KeyInjector strips the long flag from repeats after the first held down.
+            if (!longPress && repeat > 0) return
             if (!longPress) longFired = false
             else if (!longFired) { longFired = true; onLongPress() }
             return

@@ -375,6 +375,8 @@ internal class MediaConnection(
 
     // ------------------------------------------------------------- transport (PlaybackSource)
 
+    override fun play() { browser?.play() }
+
     override fun playPause() {
         browser?.let { Util.handlePlayPauseButtonAction(it) } ?: connect()
     }
@@ -477,6 +479,8 @@ internal class MediaConnection(
             album = (md.albumTitle ?: "").toString(),
             art = artFor(md),
             playing = b.isPlaying,
+            speed = b.playbackParameters.speed,
+            mediaId = b.currentMediaItem?.mediaId,
             positionMs = b.currentPosition.coerceAtLeast(0),
             durationMs = b.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0,
             sampledAtMs = SystemClock.elapsedRealtime(),
@@ -489,6 +493,8 @@ internal class MediaConnection(
         _state.value = SourceState(
             info = info,
             showPause = !Util.shouldShowPlayButton(b),
+            isPodcast = md.mediaType == MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE ||
+                md.genre?.toString().equals("podcast", ignoreCase = true),
             canPrevious = b.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS),
             canNext = b.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT),
             reservePrevious = reservePrevious,
@@ -496,6 +502,7 @@ internal class MediaConnection(
             canSeek = b.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) && b.isCurrentMediaItemSeekable,
             actions = actionsOf(b),
             queue = queueOf(b),
+            canSkipTo = b.isCommandAvailable(Player.COMMAND_SEEK_TO_MEDIA_ITEM),
             error = error,
         )
     }
@@ -553,7 +560,8 @@ internal class MediaConnection(
         val window = Timeline.Window()
         return (start until end).map { i ->
             val item = timeline.getWindow(i, window).mediaItem
-            QueueEntry(i.toLong(), item.titleText, item.subtitleText, i == current)
+            QueueEntry(i.toLong(), item.titleText, item.subtitleText, i == current, item.mediaId,
+                artUri = item.mediaMetadata.artworkUri, artData = item.mediaMetadata.artworkData)
         }
     }
 

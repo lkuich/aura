@@ -95,7 +95,7 @@ class SettingsBackupTest {
 
     @Test
     fun theSafetyAndNetworkKeysAreBlockedAndNoneIsAllowed() {
-        for (key in listOf("hu_server", "hu_server_lan", "hu_server_lan_once", "head_unit_server_mirror", "ignore_driving", "root_audio")) {
+        for (key in listOf("hu_server", "hu_server_lan", "hu_server_lan_once", "head_unit_server_mirror", "ignore_driving", "root_audio", "aura_navigation", "aura_youtube_app", "aura_messages", "aura_app_messages", "aura_sms_history", "aura_background", "aura_voice_inputs", "aura_voice_context", "aura_suggestions")) {
             assertTrue(key, key in SettingsBackup.BLOCKED)
         }
         assertTrue(SettingsBackup.BLOCKED.intersect(SettingsBackup.ALLOWED.keys).isEmpty())

@@ -24,7 +24,21 @@ object SelfSignedCertificate {
 
     class Generated(val keyPair: KeyPair, val certificate: X509Certificate)
 
-    fun generate(commonName: String = "AARE phone", validYears: Int = 30, random: SecureRandom = SecureRandom()): Generated {
+    fun generate(commonName: String = "AARE phone", validYears: Int = 30, random: SecureRandom = SecureRandom()): Generated =
+        generate(commonName, validYears, random, byteArrayOf())
+
+    /** A fresh local leaf with the TLS usages and lifetime of the AARE 1.6.0 release. */
+    fun generatePhone(): Generated {
+        val critical = tlv(0x01, byteArrayOf(-1))
+        val extensions = seq(
+            seq(oid("2.5.29.19"), critical, tlv(0x04, seq())), // CA=false
+            seq(oid("2.5.29.15"), critical, tlv(0x04, tlv(0x03, byteArrayOf(5, 0xa0.toByte())))), // signing + key encipherment
+            seq(oid("2.5.29.37"), tlv(0x04, seq(oid("1.3.6.1.5.5.7.3.1"), oid("1.3.6.1.5.5.7.3.2")))),
+        )
+        return generate("Aura phone", 10, SecureRandom(), explicit(3, extensions))
+    }
+
+    private fun generate(commonName: String, validYears: Int, random: SecureRandom, extensions: ByteArray): Generated {
         val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048, random) }.generateKeyPair()
         val serial = BigInteger(64, random).abs().add(BigInteger.ONE)
         val now = System.currentTimeMillis()
@@ -41,6 +55,7 @@ object SelfSignedCertificate {
             seq(time(notBefore), time(notAfter)),
             name,
             keyPair.public.encoded, // SubjectPublicKeyInfo is already DER
+            extensions,
         )
         val signature = Signature.getInstance("SHA256withRSA").run {
             initSign(keyPair.private)

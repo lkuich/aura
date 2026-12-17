@@ -1,13 +1,12 @@
 name: Car / head unit report
-description: Report whether AARE works with a real car or head unit (working or not — both help).
+description: Report how Aura or the stock fallback works with a real car or head unit.
 title: "[Car] <make> <model> <year>"
 labels: ["car report"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for testing AARE in a real car. Reports of failures are as useful as successes:
-        most "doesn't work" cases are the head unit refusing AARE's certificate, which we track.
+        Report the connection result and which build you used.
 
         Please don't paste an unredacted connection log if it shows your home location or exact
         GPS: a couple of lines around the connection and the `status` are usually enough.
@@ -59,9 +58,8 @@ body:
   - type: input
     id: aare-version
     attributes:
-      label: AARE version
-      description: From the app, or the release/APK you installed.
-      placeholder: v1.1.1
+      label: Build
+      description: Commit or version, and whether you enabled the Aura dashboard flag.
     validations:
       required: true
   - type: textarea
@@ -73,5 +71,5 @@ body:
     id: log
     attributes:
       label: Connection log
-      description: AARE on the phone → Advanced → Connection log, the lines around the connection. Redact your location first.
+      description: Paste the connection log lines around the issue. Redact your location first.
       render: text

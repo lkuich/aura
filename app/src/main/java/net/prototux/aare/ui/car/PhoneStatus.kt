@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -122,8 +123,8 @@ internal fun NetworkStatusIcons(status: PhoneStatusInfo?) {
 }
 
 @Composable
-internal fun SignalBars(level: Int?, fg: Color, dim: Color) {
-    Canvas(Modifier.size(16.dp)) {
+internal fun SignalBars(level: Int?, fg: Color, dim: Color, side: Dp = 16.dp) {
+    Canvas(Modifier.size(side)) {
         val bar = size.width / 5.5f
         for (i in 0 until 4) {
             val h = size.height * (i + 1) / 4
@@ -138,10 +139,10 @@ internal fun SignalBars(level: Int?, fg: Color, dim: Color) {
 }
 
 @Composable
-internal fun BatteryGauge(percent: Int, charging: Boolean, fg: Color, dim: Color) {
+internal fun BatteryGauge(percent: Int, charging: Boolean, fg: Color, dim: Color, unit: Dp = 1.dp) {
     val low = !charging && percent <= 15
     val fill = if (low) MaterialTheme.colorScheme.error else fg
-    Canvas(Modifier.size(width = 22.dp, height = 12.dp)) {
+    Canvas(Modifier.size(width = unit * 22, height = unit * 12)) {
         val tip = size.width * 0.08f
         val body = Size(size.width - tip, size.height)
         val stroke = 1.5.dp.toPx()

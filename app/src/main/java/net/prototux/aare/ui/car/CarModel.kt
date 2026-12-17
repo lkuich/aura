@@ -1,6 +1,7 @@
 package net.prototux.aare.ui.car
 
 import net.prototux.aare.Settings
+import net.prototux.aare.media.PlaybackInfo
 import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
@@ -8,6 +9,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.StateFlow
+import net.prototux.aare.car.CarData
 import net.prototux.aare.car.CarChrome
 import net.prototux.aare.car.NextEvent
 import net.prototux.aare.car.Weather
@@ -38,14 +41,15 @@ class CarAppEntry(
 @Stable
 class NowPlaying(
     val appId: String,
-    val title: String,
-    val subtitle: String,
-    val art: Bitmap?,
-    val playing: Boolean,
-    val positionMs: Long,
-    val durationMs: Long,
-    val updatedAtMs: Long,
-)
+    val playback: PlaybackInfo,
+) {
+    val title get() = playback.title
+    val subtitle = listOf(playback.artist, playback.album).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+    val art = playback.art
+    val playing get() = playback.playing
+    val durationMs get() = playback.durationMs
+    val updatedAtMs get() = playback.sampledAtMs
+}
 
 /** The car UI's navigation: the dashboard, the app grid, or one app full screen. */
 sealed interface CarScreen {
@@ -64,7 +68,7 @@ class CarNotice(
     val actions: List<Pair<String, () -> Unit>> = emptyList(),
     val timeMs: Long = System.currentTimeMillis(),
     /** A message from a contact: its text is hidden while driving, like in the messaging screens. */
-    val message: Boolean = false,
+    val message: net.prototux.aare.notify.CarNotificationListener.Message? = null,
 )
 
 /** Head-unit geometry: the drawable area inside the video margins, and the rail side. */
@@ -80,7 +84,7 @@ data class CarGeometry(
  * All state the car UI reads. The session and hosts write it from the main thread.
  */
 @Stable
-class CarUiState {
+class CarUiState(internal val vehicle: StateFlow<CarData.State> = CarData.state) {
     var night by mutableStateOf(true)
     var screen by mutableStateOf<CarScreen>(CarScreen.Dashboard)
     /**
@@ -93,6 +97,13 @@ class CarUiState {
     var launcherHidden by mutableStateOf<Set<String>>(emptySet())
     /** What the app grid and launcher list show: [apps] without the ones in [launcherHidden]. */
     val launcherApps: List<CarAppEntry> get() = apps.withoutLauncherHidden(launcherHidden)
+    internal var voice: net.prototux.aare.host.AuraVoice? = null
+    internal var openApp by mutableStateOf<String?>(null)
+    internal var openPhone by mutableStateOf<PhoneTab?>(null)
+    internal var dialInput by mutableStateOf<String?>(null)
+    internal var inbox by mutableStateOf<AuraInbox?>(null)
+    internal var youtube: net.prototux.aare.media.youtube.YouTube? = null
+    internal var music: net.prototux.aare.media.spotify.AuraMusic? = null
     var nowPlaying by mutableStateOf<NowPlaying?>(null)
     /** The navigation app whose map is shown on the dashboard. */
     var activeNavAppId by mutableStateOf<String?>(null)
@@ -199,7 +210,10 @@ internal fun List<CarAppEntry>.withoutLauncherHidden(hidden: Set<String>): List<
 
 /** A phone call, ringing or on, for the car's call card. */
 @Stable
-data class CarCall(val ringing: Boolean, val name: String, val sinceMs: Long)
+data class CarCall(
+    val ringing: Boolean, val name: String, val sinceMs: Long,
+    val photo: Bitmap? = null, val mute: android.app.PendingIntent? = null, val muted: Boolean = false,
+)
 
 /** Actions the car UI asks for; implemented by the session. */
 interface CarActions {
@@ -211,8 +225,10 @@ interface CarActions {
     fun mediaNext()
     fun mediaPrevious()
     fun dismissNotice(notice: CarNotice)
+    fun placeCall(number: String): Boolean
     fun answerCall()
     fun endCall()
+    fun toggleCallMute(call: CarCall)
     /** Navigate to a place (an address or a name) in the car's navigation app. */
     fun navigateTo(place: String)
     /** Opens [app] beside the current one (a long-press in the rail): only for [canOpenBeside] kinds. */

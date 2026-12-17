@@ -24,6 +24,7 @@ class CarAudioOut(
     private val focus: Focus,
     /** Silent messages sent ahead of each stream, at most (see [StartSilence]). */
     private val startSilence: Int = 0,
+    private val onStarted: () -> Unit = {},
     private val onFailed: () -> Unit = {},
 ) {
     interface Focus {
@@ -85,6 +86,7 @@ class CarAudioOut(
             if (wanted) onFailed()
             return
         }
+        if (running) onStarted()
         // Android Auto's chunk size (see [chunkBytes]): head units may be tuned to exactly that.
         val chunk = chunkBytes(rate, channels)
         val buf = ByteArray(10 + chunk)

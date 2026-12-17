@@ -102,8 +102,9 @@ class CarScreenMockups {
         activeNavAppId = maps.id
         activeMediaAppId = music.id
         recentAppIds += listOf("podcasts", "messages")
-        nowPlaying = NowPlaying(music.id, "Night Drive", "The Synthwaves", albumArt(), playing = true,
-            positionMs = 95_000, durationMs = 240_000, updatedAtMs = 0)
+        nowPlaying = NowPlaying(music.id, net.prototux.aare.media.PlaybackInfo(music.packageName,
+            "Night Drive", "The Synthwaves", "", albumArt(), playing = true,
+            positionMs = 95_000, durationMs = 240_000, sampledAtMs = 0))
         // Directions only off the dashboard: on it, they would replace the map with a directions card.
         if (screen != CarScreen.Dashboard) phoneGuidance = PhoneGuidance("mock", "maps", "Maps", "300 m", "Turn right onto Aarstrasse",
             "12 min · 8.4 km", arrow = null, distance = null, instruction = "Turn right onto Aarstrasse")

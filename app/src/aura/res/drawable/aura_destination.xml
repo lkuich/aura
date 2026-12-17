@@ -1,0 +1,7 @@
+<!-- Aura 2026-12-16. Route endpoint anchored at the tip. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="34dp" android:height="42dp" android:viewportWidth="34" android:viewportHeight="42">
+    <path android:pathData="M17,40 C14,37 2,25 2,17 A15,15 0,1 1,32 17 C32,25 20,37 17,40 Z"
+        android:fillColor="#F4D6A0" android:strokeColor="#101B24" android:strokeWidth="2.5" android:strokeLineJoin="round" />
+    <path android:pathData="M11,17 A6,6 0,1 1,23 17 A6,6 0,1 1,11 17 Z" android:fillColor="#14212B" />
+</vector>

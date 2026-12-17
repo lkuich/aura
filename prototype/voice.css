@@ -1,0 +1,58 @@
+/* Keep the controls mounted across dock redraws, including video and focus mode. */
+#voice-toggle {
+  position:absolute; left:var(--voice-left,234px); bottom:0; width:110px; height:116px;
+  z-index:3; color:var(--gold);
+}
+#dock[inert] ~ #voice-toggle[aria-expanded=false] { visibility:hidden }
+#voice-toggle img { filter:brightness(0) invert(1); opacity:.9 }
+#voice-toggle:is(:hover,[aria-expanded=true]) img { opacity:1; filter:brightness(0) invert(1) drop-shadow(0 0 14px #ffda9180) }
+#voice-toggle[aria-expanded=true]::before { content:''; position:absolute; top:0; width:54px; height:3px; background:currentColor }
+#display:has(#voice:not([hidden])) :is(.shortcuts,.scroll,#reveal) { visibility:hidden }
+#display:has(#voice:not([hidden])) #dock { transform:none }
+#voice {
+  position:absolute; left:50%; bottom:0; transform:translateX(-50%); z-index:4;
+  display:flex; align-items:center; justify-content:center; width:720px; height:116px;
+}
+#voice-mic { flex:1; min-width:0; height:100%; color:var(--gold) }
+#waveform { display:block; width:100%; height:92px }
+#voice.connecting canvas, #voice[data-muted=true] canvas { opacity:.3 }
+#voice[data-muted=true] #voice-mic::after {
+  content:'Mic off'; position:absolute; padding:10px 26px; border-radius:30px; background:#212427; font-size:23px;
+}
+#voice[data-mode=wave] .voice-copy {
+  position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden;
+}
+#voice[data-mode=notice] .voice-copy {
+  width:540px; display:flex; align-items:center; gap:16px; padding-left:24px;
+}
+#voice[data-mode=notice] #voice-label { display:none }
+#voice[data-mode=notice] #voice-line { font-size:22px; line-height:1.2 }
+#voice[data-mode=panel] .voice-copy {
+  position:absolute; bottom:133px; width:1060px; padding:28px 36px; border-radius:32px;
+  background:linear-gradient(118deg,#192427fa,#11161cfa 70%); border:var(--hairline);
+  box-shadow:0 24px 65px #0008; backdrop-filter:blur(30px);
+}
+#voice-label { color:var(--gold); font-size:21px; margin-bottom:9px }
+#voice-line { font-size:32px; line-height:1.2; overflow-wrap:anywhere; max-height:246px; overflow:auto; touch-action:pan-y }
+#voice-options { display:flex; flex-wrap:wrap; gap:12px }
+#voice[data-mode=panel] #voice-options:not(:empty) { margin-top:24px }
+#voice-options button { font-size:23px; border:var(--hairline); min-height:68px; border-radius:40px; padding:0 24px; white-space:nowrap }
+#voice-options button:hover { background:#fff1 }
+#voice-options button.primary { color:#13181b; background:var(--gold) }
+.entry { width:950px; padding-bottom:30px }
+.entry header { height:110px }
+.entry form { display:flex; gap:15px; margin-bottom:12px }
+.entry input { flex:1; min-width:0 }
+.entry form button { width:80px; border-radius:18px; background:var(--gold); color:#121619 }
+.entry > button { height:93px; width:100%; justify-content:start; gap:20px; padding:0 16px; border-radius:16px }
+.entry > button:hover { background:#ffffff10 }
+.entry > button img { width:66px; height:66px; border-radius:50% }
+.entry small { margin-left:auto; color:var(--muted) }
+.number [data-action=number] { flex:1; color:inherit }
+.phone-tabs [data-action=findContact] { color:var(--gold); width:65px; height:74px }
+.phone-tabs { gap:30px }
+.replies .dictate { border-color:#f4d7a96b; color:var(--gold); padding:0; width:60px; height:60px }
+.bubbles div { overflow-wrap:anywhere }
+@container (width < 1100px) {
+  .phone-tabs { gap:20px }
+}

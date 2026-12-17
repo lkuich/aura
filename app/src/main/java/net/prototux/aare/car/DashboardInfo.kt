@@ -17,7 +17,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 /** The weather where the car is, for the rail. */
-data class Weather(val temperature: Int, val unit: String, val code: Int, val day: Boolean)
+data class Weather(val temperature: Int, val unit: String, val code: Int, val day: Boolean, val city: String? = null)
 
 /** The next calendar event, for the dashboard. */
 data class NextEvent(val title: String, val startMs: Long, val allDay: Boolean, val location: String)
@@ -113,7 +113,7 @@ object DashboardInfo {
     private const val TAG = "AareDashboard"
 
     /** Blocking: call off the main thread. */
-    fun weather(location: Location): Weather? = runCatching {
+    fun weather(location: Location, cityContext: Context? = null): Weather? = runCatching {
         // ~10 km is plenty for the weather, and says less about where the car is.
         val lat = "%.1f".format(Locale.ROOT, location.latitude)
         val lon = "%.1f".format(Locale.ROOT, location.longitude)
@@ -126,11 +126,18 @@ object DashboardInfo {
         try {
             val current = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).getJSONObject("current")
             Weather(Math.round(current.getDouble("temperature_2m")).toInt(), if (fahrenheit) "°F" else "°", current.getInt("weather_code"),
-                current.optInt("is_day", 1) == 1)
+                current.optInt("is_day", 1) == 1, cityContext?.let { city(it, lat.toDouble(), lon.toDouble()) })
         } finally {
             c.disconnect()
         }
     }.onFailure { Log.i(TAG, "weather: ${it.message}") }.getOrNull()
+
+    // Aura, 2026-12-16. Resolve only the rounded forecast location on the weather worker.
+    @Suppress("DEPRECATION")
+    private fun city(context: Context, lat: Double, lon: Double): String? = runCatching {
+        android.location.Geocoder(context).getFromLocation(lat, lon, 1)?.firstOrNull()?.locality
+            ?.takeIf { it.isNotBlank() }
+    }.getOrNull()
 
     /** The phone's last known position, when the car doesn't send one. */
     @SuppressLint("MissingPermission")

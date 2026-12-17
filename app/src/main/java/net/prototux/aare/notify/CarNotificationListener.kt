@@ -47,11 +47,33 @@ class Conversation(
     val markRead: PendingIntent?,
     /** The reply action, with its RemoteInput. */
     val reply: NotificationCompat.Action?,
+    val group: Boolean = false,
+    val postedAt: Long = timeMs,
 ) {
     /** [fromUser]: written by the phone's owner (a reply), not by the contact. */
     class Line(val sender: String, val text: String, val timeMs: Long, val fromUser: Boolean = false)
 
-    val canReply: Boolean get() = reply?.remoteInputs?.isNotEmpty() == true
+    val canReply: Boolean get() = reply?.actionIntent != null && !reply.remoteInputs.isNullOrEmpty()
+
+    // Only hand a parked quick reply to a text action owned by the posting app.
+    val canQuickReply: Boolean get() {
+        val action = reply ?: return false
+        val target = action.actionIntent ?: return false
+        return target.creatorPackage == packageName && !action.isAuthenticationRequired &&
+            (Build.VERSION.SDK_INT < 31 || !target.isImmutable) &&
+            action.remoteInputs?.singleOrNull()?.allowFreeFormInput == true
+    }
+
+    fun samePost(other: Conversation): Boolean =
+        key == other.key && packageName == other.packageName && postedAt == other.postedAt &&
+            title == other.title && group == other.group && reply?.actionIntent == other.reply?.actionIntent &&
+            reply?.remoteInputs?.singleOrNull()?.resultKey == other.reply?.remoteInputs?.singleOrNull()?.resultKey &&
+            canQuickReply == other.canQuickReply && messages.size == other.messages.size &&
+            messages.indices.all { i ->
+                val a = messages[i]
+                val b = other.messages[i]
+                a.timeMs == b.timeMs && a.sender == b.sender && a.fromUser == b.fromUser && a.text == b.text
+            }
 
     /** What is read aloud: the latest messages, each with its sender. */
     fun spoken(): String = messages.takeLast(5).joinToString(". ") { if (it.sender.isNotEmpty() && it.sender != title) "${it.sender}: ${it.text}" else it.text }
@@ -85,6 +107,41 @@ class CarNotificationListener : NotificationListenerService() {
     }
     /** The dialer notification that named [caller]: only its removal clears the name. */
     private var callerKey: String? = null
+    internal var callerPhoto: Bitmap? = null
+        private set
+    internal var callMute: PendingIntent? = null
+        private set
+    internal var muted = false
+        private set
+
+    private fun clearCaller() {
+        callerKey = null
+        _caller.value = null
+        callerPhoto = null
+        callMute = null
+        muted = false
+    }
+
+    // Aura, 2026-12-16. Only a dialer's explicit call action can change mute. Never mute the device.
+    private fun muteAction(sbn: StatusBarNotification, muted: Boolean): PendingIntent? {
+        if (sbn.notification.category != Notification.CATEGORY_CALL) return null
+        val telecom = getSystemService(TelecomManager::class.java) ?: return null
+        if (sbn.packageName != telecom.defaultDialerPackage &&
+            (Build.VERSION.SDK_INT < 29 || sbn.packageName != telecom.systemDialerPackage)) return null
+        val action = actionWith(sbn.notification, if (muted) NotificationCompat.Action.SEMANTIC_ACTION_UNMUTE
+            else NotificationCompat.Action.SEMANTIC_ACTION_MUTE) ?: return null
+        if (action.isAuthenticationRequired || !action.remoteInputs.isNullOrEmpty()) return null
+        return action.actionIntent?.takeIf { it.creatorPackage == sbn.packageName }
+    }
+
+    internal fun toggleCallMute(expected: PendingIntent) {
+        val key = callerKey ?: return
+        if (instance !== this || expected != callMute || !accessGranted(this)) return
+        runCatching {
+            val current = getActiveNotifications(arrayOf(key))?.singleOrNull() ?: return
+            if (current.key == key && muteAction(current, muted) == expected) expected.send()
+        }
+    }
 
     override fun onListenerConnected() {
         instance = this
@@ -93,11 +150,19 @@ class CarNotificationListener : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
-        instance = null
+        disconnect()
         _guidance.value = null
-        // Its removal would not reach us any more.
-        callerKey = null
-        _caller.value = null
+    }
+
+    private fun disconnect() {
+        if (instance !== this) return
+        clearCaller()
+        instance = null
+        _changes.update { it + 1 }
+    }
+
+    override fun onInterruptionFilterChanged(interruptionFilter: Int) {
+        _changes.update { it + 1 }
     }
 
     override fun onDestroy() {
@@ -109,13 +174,13 @@ class CarNotificationListener : NotificationListenerService() {
             pendingUtterances = 0
             abandonSpeechFocus()
         }
-        instance = null
+        disconnect()
         super.onDestroy()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         _changes.update { it + 1 }
-        if (sbn.key == callerKey) { callerKey = null; _caller.value = null }
+        if (sbn.key == callerKey) clearCaller()
         if (sbn.key == _guidance.value?.key) refreshGuidance()
     }
 
@@ -124,9 +189,13 @@ class CarNotificationListener : NotificationListenerService() {
         // The dialer's call notification names the caller (no call log permission needed for that).
         // Only the dialer's: the car shows this name for the cellular call, so any other app could spoof it.
         if (sbn.notification.category == Notification.CATEGORY_CALL && isDialer(sbn.packageName)) {
-            sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.takeIf { it.isNotBlank() }?.let {
-                _caller.value = it
-                callerKey = sbn.key
+            callerKey = sbn.key
+            _caller.value = sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.takeIf { it.isNotBlank() }
+            if (net.prototux.aare.BuildConfig.AURA_DASHBOARD) {
+                callerPhoto = sbn.notification.getLargeIcon()?.let { loadIcon(it, sbn.packageName) }
+                val unmute = runCatching { muteAction(sbn, true) }.getOrNull()
+                muted = unmute != null
+                callMute = unmute ?: runCatching { muteAction(sbn, false) }.getOrNull()
             }
             return
         }
@@ -151,8 +220,7 @@ class CarNotificationListener : NotificationListenerService() {
         }
         val app = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString() }.getOrDefault(sbn.packageName)
         val title = if (last.sender.isNotEmpty() && last.sender != c.title) "${c.title} · ${last.sender}" else c.title.ifEmpty { app }
-        val group = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(sbn.notification)?.isGroupConversation == true
-        sink(Message(sbn.key, title, last.text, c.icon, actions, group) { speak(if (last.sender.isNotEmpty()) "${last.sender}. ${last.text}" else last.text) })
+        sink(Message(sbn.key, title, last.text, c.icon, actions, c.group, sbn.packageName) { speak(if (last.sender.isNotEmpty()) "${last.sender}. ${last.text}" else last.text) })
     }
 
     /**
@@ -175,6 +243,20 @@ class CarNotificationListener : NotificationListenerService() {
             .mapNotNull(::parse)
             .sortedByDescending { it.timeMs }
 
+    // Aura, 2026-12-16. Filter before parsing. A failed read must clear the previous snapshot.
+    internal fun parkedConversations(packages: Set<String>): List<Conversation>? = runCatching {
+        activeNotifications?.asSequence()?.filter { it.packageName in packages }
+            ?.mapNotNull { runCatching { parse(it, loadArt = false) }.getOrNull() }
+            ?.sortedByDescending { it.timeMs }?.toList()
+    }.getOrNull()
+
+    internal fun quickReply(expected: Conversation, text: String): Boolean = runCatching {
+        if (instance !== this || !accessGranted(this) || !expected.canQuickReply) return false
+        val post = getActiveNotifications(arrayOf(expected.key))?.singleOrNull() ?: return false
+        val current = parse(post, loadArt = false) ?: return false
+        current.samePost(expected) && instance === this && reply(current, text)
+    }.getOrDefault(false)
+
     fun readAloud(c: Conversation) = speak(c.spoken())
 
     /** The newest guidance notification still showing, if any. */
@@ -188,17 +270,18 @@ class CarNotificationListener : NotificationListenerService() {
     /** Sends [text] through the conversation's reply action. False if it has none or it failed. */
     fun reply(c: Conversation, text: String): Boolean {
         val action = c.reply ?: return false
+        val target = action.actionIntent ?: return false
         val inputs = action.remoteInputs?.takeIf { it.isNotEmpty() } ?: return false
         val intent = Intent()
         RemoteInput.addResultsToIntent(inputs, intent, Bundle().apply { inputs.forEach { putCharSequence(it.resultKey, text) } })
-        return runCatching { action.actionIntent?.send(this, 0, intent) }.isSuccess
+        return runCatching { target.send(this, 0, intent) }.isSuccess
     }
 
-    private fun parse(sbn: StatusBarNotification): Conversation? {
+    private fun parse(sbn: StatusBarNotification, loadArt: Boolean = true): Conversation? {
         val n = sbn.notification
         if (sbn.packageName == packageName || sbn.packageName in AppQuirks.NOT_CONVERSATIONS) return null
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
-        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n) ?: return parseCarExtender(sbn)
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n) ?: return parseCarExtender(sbn, loadArt)
         val dropEmptyAudio = sbn.packageName in AppQuirks.DROP_EMPTY_AUDIO_MESSAGES
         val lines = style.messages.mapNotNull { m ->
             // A voice message posted before its audio is attached: skip just that message (the
@@ -220,7 +303,9 @@ class CarNotificationListener : NotificationListenerService() {
             packageName = sbn.packageName,
             title = title,
             messages = lines,
-            icon = (n.getLargeIcon() ?: n.smallIcon)?.let { loadIcon(it, sbn.packageName) },
+            group = style.isGroupConversation,
+            postedAt = sbn.postTime,
+            icon = if (!loadArt) null else (n.getLargeIcon() ?: n.smallIcon)?.let { loadIcon(it, sbn.packageName) },
             timeMs = lines.last().timeMs.takeIf { it > 0 } ?: sbn.postTime,
             markRead = actionWith(n, NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)?.actionIntent,
             reply = actionWith(n, NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
@@ -235,7 +320,7 @@ class CarNotificationListener : NotificationListenerService() {
      * one participant, at the conversation's latest time.
      */
     @Suppress("DEPRECATION")
-    private fun parseCarExtender(sbn: StatusBarNotification): Conversation? {
+    private fun parseCarExtender(sbn: StatusBarNotification, loadArt: Boolean): Conversation? {
         val n = sbn.notification
         val car = NotificationCompat.CarExtender(n)
         val uc = car.unreadConversation ?: return null
@@ -255,7 +340,8 @@ class CarNotificationListener : NotificationListenerService() {
             packageName = sbn.packageName,
             title = title,
             messages = lines,
-            icon = n.getLargeIcon()?.let { loadIcon(it, sbn.packageName) } ?: car.largeIcon ?: n.smallIcon?.let { loadIcon(it, sbn.packageName) },
+            postedAt = sbn.postTime,
+            icon = if (!loadArt) null else n.getLargeIcon()?.let { loadIcon(it, sbn.packageName) } ?: car.largeIcon ?: n.smallIcon?.let { loadIcon(it, sbn.packageName) },
             timeMs = uc.latestTimestamp,
             markRead = uc.readPendingIntent,
             reply = reply,
@@ -406,6 +492,7 @@ class CarNotificationListener : NotificationListenerService() {
         val icon: Bitmap?,
         val actions: List<Pair<String, () -> Unit>>,
         val group: Boolean,
+        val packageName: String,
         /** Reads the message aloud (through the media stream, so it reaches the car). */
         val readAloud: () -> Unit,
     )

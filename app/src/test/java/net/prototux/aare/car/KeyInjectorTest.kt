@@ -26,6 +26,27 @@ class KeyInjectorTest {
     private val shiftOn = KeyEvent.META_SHIFT_ON
 
     @Test
+    fun wheelHoldFiresOnceEvenWhenRepeatsLoseTheLongFlag() {
+        for (code in listOf(KeyEvent.KEYCODE_BUTTON_MODE, KeyEvent.KEYCODE_VOICE_ASSIST)) {
+            val actions = mutableListOf<String>()
+            val key = LongPressKey({ actions += "tap" }, { actions += "hold" })
+            val input = KeyInjector(500, clock) { key.onKey(it.down, it.longPress, it.repeat) }
+            input.onKey(code, true, 0, false)
+            clock.advance(500)
+            assertEquals(listOf("hold"), actions)
+            input.onKey(code, true, 0, true)
+            input.onKey(code, true, 0, false)
+            input.onKey(code, false, 0, false)
+            input.onKey(code, true, 0, true)
+            input.onKey(code, true, 0, true)
+            input.onKey(code, false, 0, true)
+            input.onKey(code, true, 0, false)
+            input.onKey(code, false, 0, false)
+            assertEquals(listOf("hold", "hold", "tap"), actions)
+        }
+    }
+
+    @Test
     fun aShortPressIsADownAndAnUp() {
         injector.onKey(KeyEvent.KEYCODE_ENTER, down = true, metaState = 0, carLongPress = false)
         clock.advance(100)

@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
  *
  * [connect] blocks and must run off the main thread.
  */
-class AppLauncher(private val context: Context) {
+class AppLauncher(private val context: Context, private val shizukuOnly: Boolean = false) {
     @Volatile private var host: ILaunchHost? = null
 
     // --- Shizuku path --- (only built when connectShizuku() runs, itself behind shizukuAvailable())
@@ -45,10 +45,10 @@ class AppLauncher(private val context: Context) {
     private var suProcess: Process? = null
     private var receiver: BroadcastReceiver? = null
 
-    /** Connects via Shizuku if available, else root. Blocks up to a few seconds; false if neither works. */
+    /** Connects via Shizuku, falling back to root only when allowed. Blocks up to a few seconds; false if neither works. */
     fun connect(): Boolean {
         if (CaptureMethods.shizukuAvailable()) return connectShizuku()
-        return connectRoot()
+        return !shizukuOnly && connectRoot()
     }
 
     private fun connectShizuku(): Boolean {

@@ -1,6 +1,9 @@
 package net.prototux.aare.car
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.telephony.PhoneNumberUtils
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -20,9 +23,25 @@ object Calls {
         private set
 
     fun place(context: Context, number: String) {
-        lastPlaced = number to android.os.SystemClock.elapsedRealtime()
-        runCatching { context.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null), Bundle()) }
+        tryPlace(context, number)
     }
+
+    private fun tryPlace(context: Context, number: String): Boolean = runCatching {
+        lastPlaced = number to android.os.SystemClock.elapsedRealtime()
+        context.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null), Bundle())
+    }.onFailure { lastPlaced = null }.isSuccess
+
+    // Aura, 2026-12-16. Keep emergency handling in the system dialer.
+    @Suppress("DEPRECATION")
+    internal fun placeFromDashboard(context: Context, number: String): Boolean = runCatching {
+        if (context.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED ||
+            context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED ||
+            context.getSystemService(TelecomManager::class.java).isInCall) return false
+        val emergency = if (Build.VERSION.SDK_INT >= 29)
+            context.getSystemService(TelephonyManager::class.java).isEmergencyNumber(number)
+        else PhoneNumberUtils.isLocalEmergencyNumber(context, number)
+        !emergency && tryPlace(context, number)
+    }.getOrDefault(false)
 
     fun answer(context: Context) {
         runCatching { context.getSystemService(TelecomManager::class.java).acceptRingingCall() }

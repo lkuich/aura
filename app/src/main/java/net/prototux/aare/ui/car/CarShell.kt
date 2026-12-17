@@ -58,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
@@ -90,8 +91,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
+import net.prototux.aare.BuildConfig
 import net.prototux.aare.R
 import net.prototux.aare.host.templates.CarKeyboard
+import net.prototux.aare.media.formatTime
 import net.prototux.aare.host.templates.CarTextField
 import net.prototux.aare.host.templates.KeyboardMode
 import net.prototux.aare.host.templates.KeyboardSink
@@ -119,6 +123,20 @@ fun CarShell(
     /** Insets the UI into the head unit's visible area (the codec frame minus its margins). */
     modifier: Modifier = Modifier,
 ) {
+    // Aura, 2026-12-16. Replace only the dashboard and its rail. Keep hosted screens
+    // and the session's real overlays under their existing owners.
+    if (BuildConfig.AURA_DASHBOARD && state.layout != CarLayout.CLASSIC &&
+        state.screen == CarScreen.Dashboard && state.secondaryAppId == null && !state.drivingRestricted
+    ) {
+        val parked by remember(state) { state.vehicle.map { it.drivingStatus?.value == 0 } }.collectAsState(false)
+        if (parked) {
+            Box(Modifier.fillMaxSize().then(modifier)) {
+                AuraDashboard(state, actions)
+                overlay(Modifier.align(Alignment.BottomCenter))
+            }
+            return
+        }
+    }
     when (state.layout) {
         CarLayout.DOCK -> { DockShell(state, actions, appContent, navMap, overlay, modifier); return }
         CarLayout.CLASSIC -> { ClassicShell(state, actions, appContent, navMap, overlay, modifier); return }
@@ -423,7 +441,7 @@ private fun RailContent(state: CarUiState, actions: CarActions, horizontal: Bool
 }
 
 @Composable
-internal fun Clock() {
+internal fun Clock(fontSize: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -436,7 +454,7 @@ internal fun Clock() {
         if (android.text.format.DateFormat.is24HourFormat(androidx.compose.ui.platform.LocalContext.current)) "H:mm" else "h:mm", now,
     ).toString()
     if (LocalCarTheme.current.segmentClock) SegmentClock(text)
-    else Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+    else Text(text, fontSize = fontSize, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
 }
 
 /**
@@ -746,6 +764,15 @@ fun AppIcon(app: CarAppEntry, sizeDp: Int) {
 private fun MediaCard(state: CarUiState, actions: CarActions, compact: Boolean, modifier: Modifier) {
     val np = state.nowPlaying
     val media = state.app(np?.appId ?: state.activeMediaAppId)
+    val music = state.music
+    val source = music?.hub?.current?.collectAsState()?.value
+    val session = source?.state?.collectAsState()?.value
+    @Composable fun controls() {
+        if (music != null && source != null && session?.info != null && session.canSeek &&
+            (!session.canPrevious || !session.canNext)) {
+            SessionTransport(music, source, session)
+        } else MediaButtons(np, actions)
+    }
     Card(modifier, onClick = { media?.let(actions::openApp) ?: actions.openLauncher() }) {
         if (np?.art != null && !compact) {
             Image(np.art.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.35f)
@@ -766,7 +793,7 @@ private fun MediaCard(state: CarUiState, actions: CarActions, compact: Boolean, 
                 Art(np, 80)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) { content() }
-                MediaButtons(np, actions)
+                controls()
             }
         } else {
             Column(Modifier.fillMaxSize().padding(24.dp)) {
@@ -787,13 +814,17 @@ private fun MediaCard(state: CarUiState, actions: CarActions, compact: Boolean, 
                             now = android.os.SystemClock.elapsedRealtime()
                         }
                     }
+                    if (music != null) {
+                        Text("${formatTime(np.playback.positionAt(now))} / ${formatTime(np.durationMs)}",
+                            style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    }
                     LinearProgressIndicator(
-                        progress = { mediaProgress(np.positionMs, np.durationMs, np.playing, np.updatedAtMs, now) },
+                        progress = { np.playback.progressAt(now) },
                         modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
                     )
                     Spacer(Modifier.height(12.dp))
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { MediaButtons(np, actions) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { controls() }
             }
         }
     }
@@ -892,12 +923,18 @@ internal fun Launcher(state: CarUiState, actions: CarActions, modifier: Modifier
 // ---------------------------------------------------------------- notices
 
 @Composable
-internal fun NoticeOverlay(state: CarUiState, actions: CarActions, modifier: Modifier) {
-    val notice = state.notices.firstOrNull() ?: return
+internal fun timedNotice(state: CarUiState, actions: CarActions, inDock: Boolean = false): CarNotice? {
+    val notice = state.notices.firstOrNull() ?: return null
     LaunchedEffect(notice.key) {
-        delay(8_000)
+        delay(if (inDock && notice.message != null) 7_500 else 8_000)
         actions.dismissNotice(notice)
     }
+    return notice
+}
+
+@Composable
+internal fun NoticeOverlay(state: CarUiState, actions: CarActions, modifier: Modifier) {
+    val notice = timedNotice(state, actions) ?: return
     Row(
         modifier.padding(16.dp).fillMaxWidth(0.6f).clip(MaterialTheme.shapes.large)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(16.dp),
@@ -908,9 +945,9 @@ internal fun NoticeOverlay(state: CarUiState, actions: CarActions, modifier: Mod
             Spacer(Modifier.width(16.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(notice.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(notice.title, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // While driving a message shows who wrote, not what: it can be read aloud instead.
-            Text(if (state.drivingRestricted && notice.message) stringResource(R.string.notif_new_message_placeholder) else notice.text,
+            Text(if (state.drivingRestricted && notice.message != null) stringResource(R.string.notif_new_message_placeholder) else notice.text,
                 style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

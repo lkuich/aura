@@ -66,7 +66,13 @@ class PhoneStatusBridge(
     /** Whoever is ringing in right now: a fresh incoming call, or a second one waiting. */
     private var ringingNumber: String? = null
 
-    private class Contact(val name: String?, val type: String?, val photo: ByteArray?)
+    // Aura, 2026-12-16. The parked Phone pane uses the same caller as the status channel.
+    internal class Caller(val ringing: Boolean, val name: String, val photo: android.graphics.Bitmap?)
+    @Volatile internal var caller: Caller? = null
+        private set
+    private class Contact(val name: String?, val type: String?, val photo: ByteArray?) {
+        val image by lazy { photo?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
+    }
     private val contacts = HashMap<String, Contact?>()
 
     private val batteryReceiver = object : BroadcastReceiver() {
@@ -103,6 +109,7 @@ class PhoneStatusBridge(
 
     fun stop() {
         running = false
+        caller = null
         runCatching { context.unregisterReceiver(batteryReceiver) }
         runCatching { context.unregisterReceiver(callReceiver) }
         handler.removeCallbacksAndMessages(null)
@@ -163,7 +170,6 @@ class PhoneStatusBridge(
 
     private fun refresh() {
         if (!running || aap.isClosed) return
-        val ch = channel ?: return
         val state = Calls.state(context)
         val now = SystemClock.elapsedRealtime()
         if (state != callState) {
@@ -186,24 +192,27 @@ class PhoneStatusBridge(
         }
         if (state == TelephonyManager.CALL_STATE_RINGING) heardNumber?.let { ringingNumber = it }
         else if (state == TelephonyManager.CALL_STATE_OFFHOOK && activeNumber == null) heardNumber?.let { activeNumber = it }
+        val ringing = state == TelephonyManager.CALL_STATE_RINGING
+        val number = if (ringing) ringingNumber else activeNumber
+        val contact = number?.let(::lookup)
+        caller = number?.let { Caller(ringing, contact?.name?.ifBlank { null } ?: it, contact?.image) }
+
+        val ch = channel ?: return
         val status = PhoneStatus.newBuilder()
         // A signal strength is always sent: no SIM (or no reading) is 0 bars.
         status.setSignalStrength(signal() ?: 0)
-        if (state != TelephonyManager.CALL_STATE_IDLE) status.addCalls(call(state, now))
+        if (state != TelephonyManager.CALL_STATE_IDLE) status.addCalls(call(ringing, number, contact, now))
         val built = status.build()
         if (built == lastSent) return
         lastSent = built
         ch.status(built)
     }
 
-    private fun call(state: Int, now: Long): PhoneStatus.Call {
-        val ringing = state == TelephonyManager.CALL_STATE_RINGING
+    private fun call(ringing: Boolean, number: String?, contact: Contact?, now: Long): PhoneStatus.Call {
         val muted = !ringing && runCatching { context.getSystemService(AudioManager::class.java).isMicrophoneMute }.getOrDefault(false)
         val call = PhoneStatus.Call.newBuilder()
             .setPhoneState(when { ringing -> PhoneStatus.State.INCOMING; muted -> PhoneStatus.State.MUTED; else -> PhoneStatus.State.IN_CALL })
             .setCallDurationSeconds(if (ringing) 0 else ((now - callSinceMs) / 1000).toInt().coerceAtLeast(0))
-        val number = if (ringing) ringingNumber else activeNumber
-        val contact = number?.let(::lookup)
         number?.let { call.setCallerNumber(it) }
         // Without contacts access, the dialer's call notification still names the caller.
         (contact?.name ?: net.prototux.aare.notify.CarNotificationListener.caller.value)?.let { call.setCallerId(it) }

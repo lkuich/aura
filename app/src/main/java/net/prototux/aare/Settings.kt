@@ -53,7 +53,7 @@ class Settings(context: Context) {
 
     /** Connect wirelessly to bonded head units that advertise wireless Android Auto. */
     var wireless: Boolean
-        get() = prefs.getBoolean("wireless", true)
+        get() = prefs.getBoolean("wireless", !BuildConfig.AURA_DASHBOARD)
         set(v) = prefs.edit { putBoolean("wireless", v) }
 
     /**
@@ -236,6 +236,73 @@ class Settings(context: Context) {
     var carChrome: String
         get() = prefs.getString("car_chrome", CHROME_AUTO) ?: CHROME_AUTO
         set(v) = prefs.edit { putString("car_chrome", v) }
+
+    // Aura, 2026-12-16. Local dashboard layout, independent of installed apps.
+    var auraWorkspace: String?
+        get() = prefs.getString("aura_workspace", null)
+        set(value) = prefs.edit { putString("aura_workspace", value) }
+
+    // Aura, 2026-12-16. Personal notes stay out of settings exports.
+    var auraVoiceContext: String
+        get() = prefs.getString("aura_voice_context", null).orEmpty()
+        set(value) = prefs.edit {
+            if (value.isBlank()) remove("aura_voice_context") else putString("aura_voice_context", value.trim())
+        }
+
+    var auraVoiceInputs: Boolean
+        get() = prefs.getBoolean("aura_voice_inputs", false)
+        set(value) = prefs.edit { putBoolean("aura_voice_inputs", value) }
+
+    var auraYouTubeApp: Boolean
+        get() = prefs.getBoolean("aura_youtube_app", false)
+        set(value) = prefs.edit { putBoolean("aura_youtube_app", value) }
+
+    var auraMessages: Boolean
+        get() = prefs.getBoolean("aura_messages", false)
+        set(value) = prefs.edit { putBoolean("aura_messages", value) }
+
+    var auraAppMessages: Boolean
+        get() = prefs.getBoolean("aura_app_messages", false)
+        set(value) = prefs.edit { putBoolean("aura_app_messages", value) }
+
+    var auraSmsHistory: Boolean
+        get() = prefs.getBoolean("aura_sms_history", false)
+        set(value) = prefs.edit { putBoolean("aura_sms_history", value) }
+
+    var auraNavigation: Boolean
+        get() = prefs.getBoolean("aura_navigation", false)
+        set(value) = prefs.edit { putBoolean("aura_navigation", value) }
+
+    var featuredPhotos: Set<String>
+        get() = prefs.getStringSet("featured_photos", null).orEmpty()
+        set(value) = prefs.edit {
+            val previous = featuredPhotos
+            putStringSet("featured_photos", value)
+            putStringSet("aura_album", updatedAlbum(previous, dashboardAlbum, value))
+            if (dashboardBackground !in value) remove("aura_background")
+        }
+
+    var dashboardAlbum: Set<String>
+        get() = prefs.getStringSet("aura_album", null).orEmpty()
+        set(value) = prefs.edit {
+            putStringSet("aura_album", value)
+            if (dashboardBackground !in value) remove("aura_background")
+        }
+
+    val dashboardBackground: String? get() = prefs.getString("aura_background", null)
+
+    fun chooseDashboardPhoto(uri: String) {
+        if (uri !in featuredPhotos) return
+        val album = dashboardAlbum
+        prefs.edit {
+            if (album.isNotEmpty() && uri !in album) putStringSet("aura_album", album + uri)
+            putString("aura_background", uri)
+        }
+    }
+
+    var allowShizukuMix: Boolean
+        get() = prefs.getBoolean("allow_shizuku_mix", false)
+        set(value) = prefs.edit { putBoolean("allow_shizuku_mix", value) }
 
     /** Behind the dashboard: none, one of the built-in gradients, or [WALLPAPER_CUSTOM] (filesDir/wallpaper.jpg). */
     var wallpaper: String
@@ -588,6 +655,12 @@ class Settings(context: Context) {
         set(v) = prefs.edit { putBoolean("old_android_notice_dismissed", v) }
 
     companion object {
+        // An empty album means all shared photos. Keep parked exclusions when adding or removing photos.
+        internal fun updatedAlbum(previous: Set<String>, album: Set<String>, shared: Set<String>): Set<String> {
+            val selected = album.intersect(previous)
+            return if (selected.isEmpty()) emptySet() else selected.intersect(shared) + (shared - previous)
+        }
+
         const val BROWSER_DEFAULT_URL = "https://duckduckgo.com/"
         const val HOME_ACTIONS_KEY = "home_actions"
         const val RAIL_AUTO = "auto"

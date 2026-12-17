@@ -177,10 +177,10 @@ class MicRouter(
     companion object {
         private const val TAG = "AareMic"
 
-        /** Converts 16-bit PCM at any rate/channel count to 16 kHz mono (linear interpolation). */
-        fun downmixResample(data: ByteArray, offset: Int, length: Int, rate: Int, channels: Int): ByteArray {
+        /** Converts 16-bit PCM to mono (linear interpolation). */
+        fun downmixResample(data: ByteArray, offset: Int, length: Int, rate: Int, channels: Int, outputRate: Int = 16_000): ByteArray {
             val frames = length / (2 * channels)
-            val outFrames = (frames.toLong() * 16_000 / rate).toInt()
+            val outFrames = (frames.toLong() * outputRate / rate).toInt()
             val out = ByteArray(outFrames * 2)
             fun sample(frame: Int): Int {
                 var sum = 0
@@ -191,7 +191,7 @@ class MicRouter(
                 return sum / channels
             }
             for (o in 0 until outFrames) {
-                val pos = o.toDouble() * rate / 16_000
+                val pos = o.toDouble() * rate / outputRate
                 val i0 = pos.toInt().coerceAtMost(frames - 1)
                 val i1 = (i0 + 1).coerceAtMost(frames - 1)
                 val v = (sample(i0) + (sample(i1) - sample(i0)) * (pos - i0)).toInt()

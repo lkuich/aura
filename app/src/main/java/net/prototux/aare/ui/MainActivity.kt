@@ -14,6 +14,7 @@ import android.media.ExifInterface
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import net.prototux.aare.media.spotify.Spotify
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -201,20 +202,36 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        if (BuildConfig.AURA_DASHBOARD) {
+            val dark = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            enableEdgeToEdge(statusBarStyle = dark, navigationBarStyle = dark)
+        } else enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        applyDebugExtras(intent)
-        setContent { PhoneTheme(dark = isSystemInDarkTheme()) { Surface(Modifier.fillMaxSize()) { Home() } } }
+        if (!spotifyCallback(intent)) applyDebugExtras(intent)
+        setContent {
+            if (BuildConfig.AURA_DASHBOARD) AuraCompanion()
+            else PhoneTheme(dark = isSystemInDarkTheme()) { Surface(Modifier.fillMaxSize()) { Home() } }
+        }
     }
 
     // singleTask: when AARE is already open, ./headunit.sh's intent arrives here.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (spotifyCallback(intent)) return
         setIntent(intent)
         if (applyDebugExtras(intent)) {
             ProjectionService.startIdleIfEnabled(this)
             recreate() // the settings screen shows the new state
         }
+    }
+
+    private fun spotifyCallback(intent: Intent): Boolean {
+        if (!BuildConfig.AURA_DASHBOARD || intent.action != Intent.ACTION_VIEW) return false
+        val uri = intent.data ?: return false
+        if (!uri.isHierarchical || uri.scheme != "net.prototux.aare.spotify") return false
+        intent.data = null
+        Spotify.callback(uri)
+        return true
     }
 
     /** Debug builds only: lets ./headunit.sh switch the head unit server on over adb. Returns true if applied. */
@@ -597,7 +614,7 @@ internal fun permissionBlocked(rationaleBefore: Boolean, rationaleAfter: Boolean
     !rationaleAfter && (rationaleBefore || askedBefore)
 
 /** AARE's page in the system settings, where every permission and access can be granted by hand. */
-private fun appDetails(ctx: Context) =
+internal fun appDetails(ctx: Context) =
     Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null))
 
 /**
@@ -605,7 +622,7 @@ private fun appDetails(ctx: Context) =
  * or have no browser: then [fallback] opens instead, or a short message, rather than a crash. No
  * resolveActivity() check first: package visibility hides browsers from it without a <queries> entry.
  */
-private fun Context.startSafely(intent: Intent, fallback: Intent? = null) {
+internal fun Context.startSafely(intent: Intent, fallback: Intent? = null) {
     val opened = listOfNotNull(intent, fallback).any { runCatching { startActivity(it) }.isSuccess }
     if (!opened) Toast.makeText(this, R.string.setup_nothing_to_open, Toast.LENGTH_SHORT).show()
 }
@@ -752,7 +769,7 @@ private fun ConnectionSettings(settings: Settings, refresh: Int) {
  * already used wirelessly: their Bluetooth address is a trusted head unit's key.
  */
 @Composable
-private fun CompanionCars(settings: Settings, trustedKeys: Set<String>) {
+internal fun CompanionCars(settings: Settings, trustedKeys: Set<String>) {
     val ctx = LocalContext.current
     var cars by remember { mutableStateOf(CarCompanion.cars(ctx)) }
     var shizukuWifi by remember { mutableStateOf(settings.companionWifiShizuku) }
@@ -783,7 +800,7 @@ private fun CompanionCars(settings: Settings, trustedKeys: Set<String>) {
         }
         if (cars.isEmpty() && candidates.isEmpty()) Text(stringResource(R.string.setup_companion_empty), style = MaterialTheme.typography.bodyMedium)
         failure?.let { Text(stringResource(R.string.setup_companion_failed, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-        if (cars.isNotEmpty()) Toggle(stringResource(R.string.setup_toggle_companion_shizuku_title), stringResource(R.string.setup_toggle_companion_shizuku_subtitle), shizukuWifi) {
+        if (!BuildConfig.AURA_DASHBOARD && cars.isNotEmpty()) Toggle(stringResource(R.string.setup_toggle_companion_shizuku_title), stringResource(R.string.setup_toggle_companion_shizuku_subtitle), shizukuWifi) {
             shizukuWifi = it; settings.companionWifiShizuku = it
         }
     }
@@ -794,7 +811,7 @@ private fun CompanionCars(settings: Settings, trustedKeys: Set<String>) {
  * (pm disable-user / pm enable, never uninstalling it or clearing its data). Hidden when it isn't installed.
  */
 @Composable
-private fun AndroidAutoCard(refresh: Int) {
+internal fun AndroidAutoCard(refresh: Int) {
     val ctx = LocalContext.current
     val client = remember { ShizukuSetupClient(ctx) }
     var changed by remember { mutableIntStateOf(0) }
@@ -845,7 +862,7 @@ private fun AndroidAutoCard(refresh: Int) {
 
 /** A trusted head unit's key as the user knows it: the paired car's name, the USB accessory, or the developer server. */
 @android.annotation.SuppressLint("MissingPermission") // wrapped: without BLUETOOTH_CONNECT the address is shown
-private fun headUnitLabel(ctx: android.content.Context, key: String): String = when {
+internal fun headUnitLabel(ctx: android.content.Context, key: String): String = when {
     key == "tcp" -> ctx.getString(R.string.huserver_label)
     key.startsWith("usb:") -> key.removePrefix("usb:").replace('|', ' ').trim().ifBlank { key }
     else -> runCatching { ctx.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.getRemoteDevice(key)?.name }.getOrNull() ?: key
@@ -1092,7 +1109,7 @@ private fun saveWallpaper(context: android.content.Context, uri: Uri): Boolean {
  * Decodes [uri] upright (cameras store portrait photos sideways with an EXIF orientation tag) and
  * already scaled down towards [maxPx], so a 200 MP photo is never decoded at full size.
  */
-private fun decodeWallpaper(context: android.content.Context, uri: Uri, maxPx: Int): Bitmap {
+internal fun decodeWallpaper(context: android.content.Context, uri: Uri, maxPx: Int): Bitmap {
     val resolver = context.contentResolver
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         // ImageDecoder applies the EXIF orientation itself.
@@ -1225,7 +1242,7 @@ private fun AudioSettings(settings: Settings, state: ProjectionService.State, re
     }
 }
 
-private const val SHIZUKU_REQUEST = 42
+internal const val SHIZUKU_REQUEST = 42
 
 /** A labelled drop-down of mutually exclusive options, for lists too long for a row of [Choices]. */
 @OptIn(ExperimentalMaterial3Api::class)

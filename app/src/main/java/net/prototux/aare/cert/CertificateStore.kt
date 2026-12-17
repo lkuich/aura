@@ -3,6 +3,7 @@ package net.prototux.aare.cert
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import net.prototux.aare.BuildConfig
 import net.prototux.aare.aap.PhoneIdentity
 import net.prototux.aare.aap.cert.SelfSignedCertificate
 import java.io.File
@@ -38,11 +39,19 @@ class CertificateStore(private val context: Context) {
 
     /**
      * All usable identities: imported ones first (they're the reason to import), then the one built
-     * into this build of AARE (release builds), then the generated one, which always works.
+     * into this build of AARE (release builds), then locally generated identities.
      */
     fun entries(): List<Entry> {
         val imported = dir.listFiles { f -> f.isDirectory && f.name != "_generated" }.orEmpty().sortedBy { it.name }.mapNotNull { load(it) }
-        return imported + listOfNotNull(builtIn) + Entry(GENERATED, generated(), removable = false)
+        val provisioned = imported + listOfNotNull(builtIn)
+        val legacy = File(dir, "_generated")
+        if (BuildConfig.AURA_DASHBOARD && provisioned.isEmpty()) {
+            // Preserve the existing first choice. Previous refusals advance the rotation.
+            val previous = load(legacy)
+            val tls = generated(File(legacy, "tls"), phone = true)
+            return listOfNotNull(previous, Entry("Aura TLS (self-signed)", tls, removable = false))
+        }
+        return provisioned + Entry(GENERATED, generated(legacy, phone = false), removable = false)
     }
 
     /** Whether a Google-issued certificate (downloaded or imported) is available to offer. */
@@ -78,13 +87,12 @@ class CertificateStore(private val context: Context) {
         return all.filter { it.notAfter.after(now) }.ifEmpty { all }
     }
 
-    @Synchronized
-    private fun generated(): PhoneIdentity {
-        val d = File(dir, "_generated")
+    private fun generated(d: File, phone: Boolean): PhoneIdentity = synchronized(CertificateStore::class.java) {
         load(d)?.let { return it.identity }
-        val g = SelfSignedCertificate.generate("AARE ${android.os.Build.MODEL}")
+        val g = if (phone) SelfSignedCertificate.generatePhone()
+            else SelfSignedCertificate.generate("AARE ${android.os.Build.MODEL}")
         save(d, listOf(g.certificate), g.keyPair.private)
-        return PhoneIdentity(g.certificate, g.keyPair.private)
+        PhoneIdentity(g.certificate, g.keyPair.private)
     }
 
     /** Imports a PEM certificate (chain) and a PEM PKCS#8 private key. */

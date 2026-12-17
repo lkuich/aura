@@ -3,9 +3,10 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// Car screen mockups for the README (tools/mockups.sh): Paparazzi draws them on the JVM. Only with
+// Stock car screen mockups (tools/mockups.sh): Paparazzi draws them on the JVM. Only with
 // -Pmockups, so ordinary builds and CI don't carry it; it doesn't support the configuration cache here.
 val mockups = providers.gradleProperty("mockups").isPresent
+val aura = providers.gradleProperty("aura.dashboard").orNull.toBoolean()
 if (mockups) apply(plugin = libs.plugins.paparazzi.get().pluginId)
 
 android {
@@ -25,6 +26,9 @@ android {
         // The release workflow passes the tag's version (-PversionName=1.2.3 -PversionCode=10203).
         versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 10000
         versionName = providers.gradleProperty("versionName").orNull ?: "1.0.0"
+        buildConfigField("boolean", "AURA_DASHBOARD", "false")
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"\"")
+        manifestPlaceholders["appLabel"] = "@string/app_name"
     }
 
     signingConfigs {
@@ -42,6 +46,22 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (aura) {
+                val token = providers.gradleProperty("AURA_MAPBOX_PUBLIC_TOKEN").orNull.orEmpty()
+                require(token.isEmpty() || token.matches(Regex("""pk\.[\w-]+\.[\w-]+"""))) {
+                    "Aura only accepts a public Mapbox token"
+                }
+                resValue("string", "mapbox_access_token", token)
+                val spotifyId = providers.gradleProperty("AURA_SPOTIFY_CLIENT_ID").orNull.orEmpty()
+                require(spotifyId.isEmpty() || spotifyId.matches(Regex("[a-zA-Z0-9]{32}"))) {
+                    "Set AURA_SPOTIFY_CLIENT_ID to the public client ID from Spotify for Developers"
+                }
+                buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$spotifyId\"")
+                buildConfigField("boolean", "AURA_DASHBOARD", "true")
+                manifestPlaceholders["appLabel"] = "Aura"
+            }
+        }
         release {
             signingConfig = signingConfigs.findByName("release")
             optimization {
@@ -57,7 +77,15 @@ android {
         compose = true
         buildConfig = true
         aidl = true
+        resValues = true
     }
+    sourceSets["debug"].kotlin.srcDir(if (aura) "src/aura/java" else "src/stock/java")
+    if (aura) {
+        sourceSets["debug"].res.srcDir("src/aura/res")
+        sourceSets["testDebug"].kotlin.srcDir("src/testAura/java")
+        sourceSets["debug"].manifest.srcFile("src/aura/AndroidManifest.xml")
+    }
+    sourceSets["release"].kotlin.srcDir("src/stock/java")
     if (mockups) sourceSets["test"].kotlin.srcDir("src/mockups/java")
     testOptions {
         unitTests.isReturnDefaultValues = true
@@ -102,13 +130,39 @@ val phoneIdentityAssets = tasks.register<PhoneIdentityAssets>("phoneIdentityAsse
     key.set(providers.environmentVariable("AARE_PHONE_KEY"))
 }
 
+// Aura, 2026-12-16. Keep the prototype media out of stock and release APKs.
+abstract class DemoAssets : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val media: ConfigurableFileCollection
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+    @get:Inject abstract val files: FileSystemOperations
+
+    @TaskAction fun copyMedia() {
+        files.sync { from(media); into(outputDir) }
+    }
+}
+
 androidComponents {
+    if (aura) onVariants(selector().withBuildType("debug")) { variant ->
+        val assets = tasks.register<DemoAssets>("auraDemoAssets") {
+            media.from(rootProject.fileTree("prototype/assets") {
+                include("silk.mp4", "lake.jpg", "alex.jpg", "elliot.jpg",
+                    "maya.jpg", "sophie.jpg", "CREDITS.txt")
+            })
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(assets, DemoAssets::outputDir)
+    }
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(phoneIdentityAssets, PhoneIdentityAssets::outputDir)
     }
 }
 
 dependencies {
+    if (aura) {
+        debugImplementation("com.squareup.okhttp3:okhttp:4.10.0")
+        debugImplementation("com.mapbox.maps:android-ndk27:11.37.1")
+        debugImplementation("com.mapbox.extension:maps-compose-ndk27:11.37.1")
+        debugImplementation("com.mapbox.navigationcore:navigation-ndk27:3.37.1")
+    }
     implementation(project(":aap"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)

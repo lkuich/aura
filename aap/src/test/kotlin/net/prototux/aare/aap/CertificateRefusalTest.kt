@@ -29,7 +29,7 @@ class CertificateRefusalTest {
         val phoneSocket = server.accept()
         server.close()
         hu = HeadUnitSimulator(SocketTransport(huSocket)).apply(configure)
-        val id = SelfSignedCertificate.generate("phone")
+        val id = SelfSignedCertificate.generatePhone()
         phone = AapSession(
             SocketTransport(phoneSocket),
             PhoneIdentity(id.certificate, id.keyPair.private),
@@ -42,6 +42,21 @@ class CertificateRefusalTest {
         )
         phone.start()
         hu.start()
+    }
+
+    @Test
+    fun localPhoneLeafSupportsTlsAndReportsGenericRejection() {
+        val leaf = SelfSignedCertificate.generatePhone().certificate
+        leaf.checkValidity()
+        leaf.verify(leaf.publicKey)
+        assertEquals(-1, leaf.basicConstraints)
+        assertEquals(setOf("2.5.29.19", "2.5.29.15"), leaf.criticalExtensionOIDs)
+        assertEquals(listOf(0, 2), leaf.keyUsage.indices.filter { leaf.keyUsage[it] })
+        assertEquals(listOf("1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2"), leaf.extendedKeyUsage)
+        connect { authStatus = MessageStatus.STATUS_AUTHENTICATION_FAILURE_VALUE }
+        assertTrue(closed.await(10, TimeUnit.SECONDS))
+        assertEquals(-3, phone.certificateRefusal?.authStatus)
+        assertNull(phone.pinRefusal)
     }
 
     @After

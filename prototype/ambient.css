@@ -1,0 +1,108 @@
+/* Aura · 2026-12-16. The scenario controls sit outside the projected viewport. */
+:root { --review: 84px; background: #08090b; --glint: #f4d6a5 }
+#display { top: calc((100% - var(--review)) / 2) }
+.review {
+  position: fixed; bottom: 0; left: 0; width: 100%; height: var(--review);
+  display: flex; align-items: center; justify-content: center; gap: clamp(4px,1.2vw,24px);
+  font-size: clamp(12px,1.05vw,17px); background: #101114; border-top: var(--hairline);
+}
+.review button { min-height: 40px; padding: 0 .6em; gap: .65em; color: #b7b8bf; white-space: nowrap }
+.review button:hover, .review [aria-pressed=true] { color: var(--glint) }
+.review button:focus-visible { outline-width: 1px; outline-offset: 0; border-radius: 4px }
+.review span { height: 1.25em; width: 1px; background: #ffffff26 }
+kbd { font: inherit; font-size: .7em; color: #aaaab1; border: 1px solid #ffffff35; padding: .18em .45em; border-radius: 4px }
+@media (height < 480px) { :root { --review: 48px } }
+@media (width < 670px) {
+  .review { gap: 0; flex-wrap: wrap; align-content: center; font-size: clamp(10px,2vw,13px) }
+  .review button { min-height: 29px; padding: 0 .46em }
+  .review span, kbd { display: none }
+}
+.wallpaper::after {
+  background: linear-gradient(90deg,#04081291,transparent 43%,transparent 51%,#080911a6),
+    linear-gradient(0deg,#07080bc9,transparent 67%);
+}
+.glance { top: 93px; left: 107px; font-size: 34px; font-weight: 400 }
+.time { font-size: 172px; letter-spacing: -7px; margin-bottom: 16px }
+.weather { font-size: 38px; margin-top: 32px }
+.weather span { font-size: 28px }
+.signals {
+  position: absolute; top: 449px; left: 84px; display: flex; gap: 7px;
+  transition: translate var(--move), opacity .3s; color: var(--glint);
+}
+.signals button {
+  position: relative; width: 88px; height: 84px; transition: transform .35s, color .25s;
+}
+.signals .icon { stroke-width: 1.65; filter: drop-shadow(0 2px 6px #0005) }
+.signals button:hover { transform: translateY(-4px); color: white }
+.signals .arriving { animation: arrive .55s ease-out }
+.signals .arriving::before, .dock-event.ringing button:first-child::before {
+  content: ''; position: absolute; width: 47px; height: 47px; border-radius: 50%;
+  border: 1.5px solid var(--glint); animation: ripple 2.3s ease-out infinite;
+}
+.quiet .signals { opacity: 0; translate: 0 18px; pointer-events: none }
+.quiet .glance { transform: translateY(232px) }
+.now {
+  right: 110px; top: 151px; width: 522px; height: auto; padding: 0;
+  background: none; border: 0; border-radius: 0; backdrop-filter: none;
+  text-shadow: 0 1px 15px #0005;
+}
+.now .caption { height: 70px; font-size: 17px; letter-spacing: 3px; color: var(--glint) }
+.now .caption .icon { width: 29px; height: 29px }
+.now .eq { gap: 5px }
+.now .eq i { width: 3px; animation-duration: .84s }
+.now-track { gap: 28px; color: #fffbf4de; font-size: 28px; font-weight: 400; text-shadow: inherit }
+.now-track img { width: 128px; height: 128px; border-radius: 9px; box-shadow: 0 5px 23px #0002 }
+.now-track strong { font-weight: 500; font-size: 40px; margin-bottom: 10px; letter-spacing: -.8px }
+.now input { margin: 17px 0 0; background-size: 100% 3px }
+.now input::-webkit-slider-thumb { width: 8px; height: 8px; transition: transform .25s }
+.now input:hover::-webkit-slider-thumb { transform: scale(1.65) }
+.now .controls { gap: 42px; color: #fffaf2e6 }
+.now .controls button { transition: color .2s, transform .3s }
+.now .controls button:hover { transform: scale(1.09) }
+.now .controls [data-action=toggle] { color: var(--glint) }
+.now .controls .icon { width: 31px; height: 31px; stroke-width: 1.3 }
+.now .controls [data-action=toggle] .icon { width: 43px; height: 43px }
+#dock { background: #0a0c0ff7; border-color: #ffebc91c }
+#display { --voice-left:158px }
+.dock-home { margin-left: 32px; width: 126px }
+.shortcuts button { flex-basis: 134px }
+.status { padding-right: 72px }
+.dock-event {
+  position: absolute; inset: 0 auto 0 268px; width: 332px;
+  display: flex; align-items: center; color: var(--glint); animation: arrive .45s ease-out;
+}
+.dock-event::before {
+  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+  background: linear-gradient(90deg,transparent,#f4d6a5bb 23%,transparent);
+  animation: trace .75s cubic-bezier(.19,.8,.22,1); transform-origin: left;
+}
+.dock-event button { flex: 0 0 66px; height: 90px; position: relative }
+.dock-event button:first-child { flex: 1; justify-content: start; gap: 12px; text-align: left; min-width: 0; font-size: 20px; padding-left: 8px }
+.dock-event span { min-width: 0; white-space: nowrap }
+.dock-event b { font-size: 23px; margin-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.dock-event .eq { margin: 0; height: 40px }
+.connected .eq i { animation: beat .72s ease-in-out infinite alternate; height: 27px }
+.connected .eq i:nth-child(2n) { animation-delay: -.46s }
+.connected .eq i:nth-child(3) { animation-delay: -.21s }
+.connected:has(.muted) .eq i { animation: none; height: 4px }
+.dock-event.ringing img { width: 52px; height: 52px; border-radius: 50% }
+.dock-event.ringing button:first-child::before { left: 7px; width: 50px; height: 50px }
+.dock-event.ringing button:first-child { gap: 10px }
+.call-actions [data-action=hangup] { background: none; border-color: #ffa69355; color: #ffa693 }
+.call-actions [data-action=answer] { background: none; border-color: #efd5aa66; color: var(--gold) }
+.call-actions [data-action=answer] .phone { transform: none }
+.dock-event [data-action=answer] { color: var(--glint) }
+.dock-event [data-action=hangup] { color: #ffa693 }
+.dock-event [data-action=hangup] .icon { transform: rotate(135deg) }
+.dock-event button:not(:first-child):hover { color: white }
+.dock-event .muted::after { content: ''; position: absolute; width: 2px; height: 43px; background: currentColor; transform: rotate(-45deg); box-shadow: 0 0 0 3px #0a0c0f }
+.message [data-action=hideAlert] { color: #fff9 }
+.dock-event.message { width: 330px; animation: arrive .45s ease-out, disappear .45s 7s ease forwards }
+@keyframes arrive { from { opacity: 0; translate: 0 12px } }
+@keyframes trace { from { transform: scaleX(0) } }
+@keyframes ripple { from { opacity: .62; transform: scale(.85) } to { opacity: 0; transform: scale(1.6) } }
+@keyframes disappear { to { opacity: 0; translate: 0 8px } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important }
+  .signals .arriving::before, .dock-event.ringing button:first-child::before { display: none }
+}

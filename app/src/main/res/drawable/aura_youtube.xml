@@ -1,0 +1,6 @@
+<!-- Aura, 2026-12-16. Dashboard artwork. See prototype/assets/CREDITS.txt for Lucide attribution. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="40dp" android:height="40dp" android:viewportWidth="40" android:viewportHeight="40">
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M0 14Q0 6 8 6H32Q40 6 40 14V26Q40 34 32 34H8Q0 34 0 26ZM16 13V27L28 20Z" />
+</vector>

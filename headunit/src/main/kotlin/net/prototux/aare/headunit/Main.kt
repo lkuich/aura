@@ -68,7 +68,7 @@ private const val USAGE = """AARE desktop head unit: a car screen on your deskto
   --serial S             adb serial of an emulator, to move its GPS along the route too
   --hu-cert PEM --hu-key PEM   head-unit certificate chain + PKCS#8 key to present (default: one made on first run, kept in ~/.config/aare/headunit)
   --headless DIR         no window: save a PNG of the screen to DIR every few seconds (for tests)
-  --script "EV@S ..."    scripted input, seconds after connecting: tap:X,Y  key:CODE  rotate:N
+  --script "EV@S ..."    scripted input, seconds after connecting: tap:X,Y  hold:X,Y  drag:X,Y,X2,Y2  key:CODE  rotate:N
                          dpad:up|down|left|right|center  reverse:SECS  night  day  park  drive
                          test events: bye  longkey:CODE  plaintext  unknown-channel  unknown-control
                          navfocus  open-ch0  garbage:CH  badctl:CH (CH a channel number or "sensors")
@@ -252,8 +252,26 @@ private class DesktopHeadUnit(val opts: Map<String, String>, sim: Sim) {
     fun startDecoder(width: Int, height: Int) {
         videoSize = width to height
         decoder?.close()
-        decoder = VideoDecoder(width, height) { img -> screen.image = img; screen.repaint(); snapshot(img) }
-            .also { d -> codecConfig?.let { d.feed(it, 0, it.size) } }
+        var previous = System.nanoTime()
+        var windowStart = previous
+        var frames = 0
+        var maxGap = 0L
+        decoder = VideoDecoder(width, height) { img ->
+            val now = System.nanoTime()
+            maxGap = maxOf(maxGap, now - previous)
+            previous = now
+            frames++
+            val elapsed = now - windowStart
+            if (elapsed >= 3_000_000_000L) {
+                println("decoded: %.1f fps, longest gap %.1f ms".format(frames * 1e9 / elapsed, maxGap / 1e6))
+                windowStart = now
+                frames = 0
+                maxGap = 0
+            }
+            screen.image = img
+            screen.repaint()
+            snapshot(img)
+        }.also { d -> codecConfig?.let { d.feed(it, 0, it.size) } }
     }
     var mic: Microphone? = null
 
@@ -410,8 +428,18 @@ private class DesktopHeadUnit(val opts: Map<String, String>, sim: Sim) {
                 if (hu !== unit) return@thread
                 println("script: $what")
                 when {
-                    what.startsWith("tap:") -> what.removePrefix("tap:").split(',').let { (x, y) ->
-                        unit.touch(PointerAction.ACTION_DOWN, x.toInt(), y.toInt()); Thread.sleep(60)
+                    what.startsWith("drag:") -> {
+                        val (x, y, endX, endY) = what.substringAfter(':').split(',').map(String::toInt)
+                        unit.touch(PointerAction.ACTION_DOWN, x, y)
+                        for (step in 1..16) {
+                            Thread.sleep(20)
+                            unit.touch(PointerAction.ACTION_MOVED, x + (endX - x) * step / 16, y + (endY - y) * step / 16)
+                        }
+                        unit.touch(PointerAction.ACTION_UP, endX, endY)
+                    }
+                    what.startsWith("tap:") || what.startsWith("hold:") -> what.substringAfter(':').split(',').let { (x, y) ->
+                        unit.touch(PointerAction.ACTION_DOWN, x.toInt(), y.toInt())
+                        Thread.sleep(if (what.startsWith("hold:")) 850 else 60)
                         unit.touch(PointerAction.ACTION_UP, x.toInt(), y.toInt())
                     }
                     what.startsWith("key:") -> unit.pressKey(what.removePrefix("key:").toInt())

@@ -1,6 +1,7 @@
 package net.prototux.aare.media
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.CoroutineScope
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import net.prototux.aare.media.spotify.Record
 
 /**
  * Creates the media hub for a car session. Call on the main thread; [scope] bounds its lifetime
@@ -47,6 +49,8 @@ class DefaultMediaHub(context: Context, scope: CoroutineScope) : MediaHub {
     private var ui: MediaUi? = null
 
     private val _current = MutableStateFlow<PlaybackSource?>(null)
+    internal val current = _current.asStateFlow()
+    internal val interruption = net.prototux.aare.media.spotify.SpotifyPause()
     private val _playback = MutableStateFlow<PlaybackInfo?>(null)
 
     override val apps: StateFlow<List<MediaApp>> = discovery.apps
@@ -75,12 +79,14 @@ class DefaultMediaHub(context: Context, scope: CoroutineScope) : MediaHub {
         combine(ours, others) { a, b -> a + b }.collect { all ->
             val key = pickSource(all.map { (s, st) -> st.candidate(s) }, _current.value?.key)
             val pick = all.firstOrNull { it.first.key == key }
+            interruption.sourceChanged(pick?.first)
             _current.value = pick?.first
             _playback.value = pick?.second?.info
         }
     }
 
     override fun select(app: MediaApp) {
+        interruption.cancelResume()
         val c = _connection.value
         if (c != null && c.app.service == app.service) {
             c.connect()
@@ -103,18 +109,27 @@ class DefaultMediaHub(context: Context, scope: CoroutineScope) : MediaHub {
     private fun target(): PlaybackSource? = _current.value ?: _connection.value
 
     override fun playPause() {
+        interruption.cancelResume()
         target()?.playPause()
     }
 
+    internal fun wheelSkip(forward: Boolean, identified: Record?) {
+        interruption.cancelResume()
+        target()?.wheelSkip(forward, identified, SystemClock.elapsedRealtime())
+    }
+
     override fun next() {
+        interruption.cancelResume()
         target()?.next()
     }
 
     override fun previous() {
+        interruption.cancelResume()
         target()?.previous()
     }
 
     override fun pause() {
+        interruption.cancelResume()
         target()?.pause()
     }
 

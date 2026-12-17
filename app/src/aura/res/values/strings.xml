@@ -1,0 +1,11 @@
+<resources>
+    <!-- Aura, 2026-12-16. Other USB handlers may still be installed alongside Aura. -->
+    <string name="aa_state_enabled">Enabled. Android Auto may connect first. If Android asks which app to use, choose Aura.</string>
+    <string name="aa_state_disabled">Disabled for this phone profile. Your Android Auto data is still saved.</string>
+    <string name="aa_action_disable">Disable Android Auto</string>
+    <string name="aa_action_enable">Enable Android Auto</string>
+    <string name="aa_needs_shizuku">Start Shizuku and authorize Aura to change this here, or open Android Auto’s app info.</string>
+    <string name="aa_app_info">Open Android Auto app info</string>
+    <string name="aa_confirm_text">Aura will use Shizuku to disable Google’s Android Auto for this phone profile. This affects all cars and can interrupt an active connection. Your Android Auto data stays on the phone.\n\nYou can enable it again here. If asked which app should connect, choose Aura.</string>
+    <string name="shizuku_setup_helper_failed">Check that Shizuku is running and Aura is authorized.</string>
+</resources>

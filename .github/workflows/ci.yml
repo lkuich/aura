@@ -1,9 +1,9 @@
-# Builds everything and runs the tests on every push and pull request.
+# Builds and tests pushes to main or aura, and pull requests.
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, aura]
   pull_request:
 
 permissions:

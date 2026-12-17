@@ -57,7 +57,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 /** WMO weather codes (Open-Meteo) to an icon. */
-private fun weatherIcon(w: Weather): ImageVector = when (w.code) {
+internal fun weatherIcon(w: Weather): ImageVector = when (w.code) {
     0, 1 -> if (w.day) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay
     in 51..67, in 80..82 -> Icons.Rounded.Umbrella
     in 71..77, 85, 86 -> Icons.Rounded.AcUnit
@@ -203,7 +203,7 @@ internal fun LatestNotification(n: CarNotice, driving: Boolean) {
             Text(stringResource(R.string.dash_latest_label), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
         Spacer(Modifier.height(6.dp))
-        Text(n.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(n.title, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(if (driving) stringResource(R.string.notif_new_message_placeholder) else n.text, style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
     }

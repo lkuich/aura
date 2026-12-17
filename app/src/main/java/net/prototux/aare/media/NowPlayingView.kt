@@ -174,8 +174,7 @@ private fun Progress(info: PlaybackInfo, canSeek: Boolean, seekTo: (Long) -> Uni
             now = SystemClock.elapsedRealtime()
         }
     }
-    val raw = if (info.playing) info.positionMs + (now - info.sampledAtMs) else info.positionMs
-    val pos = if (info.durationMs > 0) raw.coerceIn(0, info.durationMs) else raw.coerceAtLeast(0)
+    val pos = info.positionAt(now)
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
     if (info.durationMs > 0) {

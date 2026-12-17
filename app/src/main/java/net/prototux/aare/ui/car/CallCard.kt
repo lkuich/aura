@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
@@ -38,6 +37,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -58,35 +58,34 @@ import net.prototux.aare.ui.theme.LocalCarDimens
 @Composable
 internal fun CallOverlay(state: CarUiState, actions: CarActions, modifier: Modifier) {
     val call = state.call ?: return
-    if (call.ringing) Ringing(call, actions, modifier) else InCall(call, state, actions, modifier)
+    if (call.ringing) {
+        Ringing(call, actions, modifier.padding(16.dp).widthIn(max = 760.dp)
+            .clip(MaterialTheme.shapes.extraLarge).background(MaterialTheme.colorScheme.surfaceContainerHighest))
+    } else InCall(call, state, actions, modifier)
 }
 
 @Composable
 private fun Ringing(call: CarCall, actions: CarActions, modifier: Modifier) {
-    Row(
-        modifier.padding(16.dp).widthIn(max = 760.dp).clip(MaterialTheme.shapes.extraLarge)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(24.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(64.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-            Text(call.name.take(1), style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
-        }
-        Spacer(Modifier.width(20.dp))
+    val label = stringResource(R.string.phone_incoming_call)
+    val colors = MaterialTheme.colorScheme
+    Row(modifier.padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.phone_incoming_call), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(call.name, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (call.name.isNotBlank() && call.name != label) {
+                Text(label, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant, maxLines = 1)
+            }
+            Text(call.name.ifBlank { label }, style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Medium, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (Calls.canEnd) RoundButton(Icons.Rounded.CallEnd, stringResource(R.string.phone_action_decline), LocalCarColors.current.decline) { actions.endCall() }
-            RoundButton(Icons.Rounded.Call, stringResource(R.string.phone_action_answer), LocalCarColors.current.accept) { actions.answerCall() }
-        }
+        if (Calls.canEnd) RoundButton(Icons.Rounded.CallEnd, stringResource(R.string.phone_action_decline), LocalCarColors.current.decline) { actions.endCall() }
+        RoundButton(Icons.Rounded.Call, stringResource(R.string.phone_action_answer), LocalCarColors.current.accept) { actions.answerCall() }
     }
 }
 
 @Composable
 private fun InCall(call: CarCall, state: CarUiState, actions: CarActions, modifier: Modifier) {
     val elapsed by produceState(0L, call.sinceMs) {
-        while (true) { value = (System.currentTimeMillis() - call.sinceMs) / 1000; delay(1_000) }
+        while (true) { value = (android.os.SystemClock.elapsedRealtime() - call.sinceMs) / 1000; delay(1_000) }
     }
     val phone = state.apps.firstOrNull { it.kind == CarAppKind.PHONE }
     val ctx = LocalContext.current

@@ -149,12 +149,14 @@ internal fun LaunchedAppSurface(
     onStarted: (Boolean) -> Unit,
     /** True to hand a new surface to the app already running on its display instead of starting it again. */
     resumeInstead: () -> Boolean = { false },
+    onTap: (() -> Unit)? = null,
 ) {
     val shown = remember(launcher) { AtomicBoolean(true) }
     DisposableEffect(shown) {
         shown.set(true)
         onDispose { shown.set(false) }
     }
+    val latestTap by rememberUpdatedState(onTap)
     val latestStart by rememberUpdatedState(start)
     val latestOnStarted by rememberUpdatedState(onStarted)
     val latestDpi by rememberUpdatedState(dpi)
@@ -194,15 +196,19 @@ internal fun LaunchedAppSurface(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             val t0 = down.uptimeMillis
+            var tap = true
             launcher.touch(t0, t0, MotionEvent.ACTION_DOWN, down.position.x, down.position.y, 0)
             down.consume()
             while (true) {
                 val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                if (change.uptimeMillis - t0 >= viewConfiguration.longPressTimeoutMillis ||
+                    (change.position - down.position).getDistance() > viewConfiguration.touchSlop) tap = false
                 if (change.pressed) {
                     launcher.touch(t0, change.uptimeMillis, MotionEvent.ACTION_MOVE, change.position.x, change.position.y, 0)
                 } else {
                     launcher.touch(t0, change.uptimeMillis, MotionEvent.ACTION_UP, change.position.x, change.position.y, 0)
                     change.consume()
+                    if (tap) latestTap?.invoke()
                     break
                 }
                 change.consume()

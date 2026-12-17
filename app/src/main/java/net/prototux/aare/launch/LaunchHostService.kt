@@ -64,6 +64,8 @@ class LaunchHostService : ILaunchHost.Stub {
         if (keepDisplayAwake) enableKeepAwakeFallback(ctx, displayId)
         if (!launch(ctx, packageName, displayId)) {
             Log.w(TAG, "created display ${displayId} but could not launch $packageName on it")
+            stop()
+            return -1
         }
         return displayId
     }

@@ -36,11 +36,26 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import net.prototux.aare.car.CarData
+import net.prototux.aare.service.ProjectionService
+import net.prototux.aare.ui.canPreviewDashboard
+import net.prototux.aare.ui.previewVehicle
+import kotlinx.coroutines.flow.MutableStateFlow
+import net.prototux.aare.ui.car.AuraInbox
+import net.prototux.aare.ui.car.InboxStatus
+import net.prototux.aare.ui.car.smsHistory
+import net.prototux.aare.ui.car.contactName
+import net.prototux.aare.ui.car.ChatApp
+import net.prototux.aare.ui.car.phoneAccess
+import net.prototux.aare.ui.car.messagingApps
 import kotlinx.coroutines.launch
 import net.prototux.aare.DiagLog
 import net.prototux.aare.R
 import net.prototux.aare.Settings
 import net.prototux.aare.car.Calls
+import net.prototux.aare.car.PhoneStatusBridge
 import net.prototux.aare.car.CarChrome
 import net.prototux.aare.car.DashboardInfo
 import net.prototux.aare.home.HomeAction
@@ -80,6 +95,12 @@ import net.prototux.aare.ui.car.NowPlaying
 import net.prototux.aare.ui.car.RailWidget
 import net.prototux.aare.ui.car.orderKey
 import net.prototux.aare.ui.car.CarDataScreen
+import net.prototux.aare.BuildConfig
+import net.prototux.aare.media.DefaultMediaHub
+import net.prototux.aare.media.spotify.AuraMusic
+import net.prototux.aare.ui.car.dialNumber
+import net.prototux.aare.media.youtube.VideoPage
+import net.prototux.aare.media.youtube.YouTube
 import net.prototux.aare.ui.car.MediaVideoScreen
 import net.prototux.aare.ui.car.PhoneScreen
 import net.prototux.aare.ui.car.StandaloneAppScreen
@@ -114,7 +135,9 @@ class CarRuntime(
     private val phoneScreenAllowed: Boolean = true,
 ) : HostEnvironment {
 
-    val ui = CarUiState()
+    private val preview = if (!primary && BuildConfig.AURA_DASHBOARD) MutableStateFlow(CarData.State()) else null
+    val ui = CarUiState(preview ?: CarData.state)
+    internal val voice = AuraVoice(this).also { ui.voice = it }
     val icons = IconLoader(context, this)
     private val main = Handler(Looper.getMainLooper())
 
@@ -122,7 +145,7 @@ class CarRuntime(
     private val connections = mutableStateMapOf<String, CarAppConnection>()
     /** Apps that finished themselves: only an explicit open ([connection]) starts them again, not the composition. */
     private val finished = HashSet<String>()
-    private val carApps = HashMap<String, CarAppInfo>()
+    private val carApps = mutableStateMapOf<String, CarAppInfo>()
     private val visibleCount = HashMap<CarAppConnection, Int>()
 
     /** Hooks the projection session sets: navigation status to the cluster, microphone, etc. */
@@ -382,6 +405,8 @@ class CarRuntime(
 
     /** The car says it's moving (true) or parked. */
     fun carDriving(driving: Boolean) {
+        if (carDriving != driving) voice.close()
+        if (driving) ui.youtube?.interrupt()
         carDriving = driving
         applyScreenSettings()
     }
@@ -471,9 +496,20 @@ class CarRuntime(
         when (key) {
             "car_theme", "rail_position", "style_theme", "style_layout", "style_accent", "dark_bar", "dashboard_cards", "dashboard_map_big", "show_weather", "car_chrome", "ignore_driving",
             "car_text_size", "car_control_size", "night_source", "assistant_stop", "rail_apps", "compact_rail", "rail_spacing", "rail_widgets", "split_screen" -> main.post { applyScreenSettings() }
+            "aura_youtube_app" -> if (!settings.auraYouTubeApp && ui.youtube?.page == VideoPage.PhoneApp) {
+                ui.youtube?.close()
+            }
+            "aura_voice_inputs", "aura_voice_context" -> voice.close()
+            "aura_messages", "aura_app_messages", "aura_sms_history", "group_messages", "message_banners", "dnd_driving" -> {
+                voice.close()
+                if (ui.inbox != null) startInbox()
+            }
             "wallpaper" -> main.post { ui.wallpaper = ""; applyScreenSettings() }
             // Apps shown or hidden from the phone: update the car's app list now.
-            "hidden_apps", "phone_screen", "assistant_pkg", "app_order", "standalone_driving_rules" -> main.post { refreshApps() }
+            "hidden_apps", "phone_screen", "assistant_pkg", "app_order", "standalone_driving_rules" -> main.post {
+                refreshApps()
+                if (key == "hidden_apps" && ui.inbox != null && settings.auraAppMessages) startInbox()
+            }
         }
     }
 
@@ -504,6 +540,170 @@ class CarRuntime(
         }
     }
 
+    // Aura, 2026-12-16. A resumed phone preview has no vehicle authority, even during handoff.
+    private val canPreview get() = ProjectionService.state.value.canPreviewDashboard && !CarData.state.value.connected
+    internal val previewActive: Boolean
+        get() = preview?.value?.drivingStatus?.value == 0 && canPreview
+
+    internal fun resumePreview() {
+        check(BuildConfig.AURA_DASHBOARD && !primary && !stopped)
+        if (!canPreview) return
+        checkNotNull(preview).value = previewVehicle(System.currentTimeMillis())
+        if (ui.music == null && media is DefaultMediaHub) ui.music = AuraMusic(scope, media, ui)
+        settings.registerListener(settingsListener)
+        CarNotificationListener.rebind(context)
+        startInbox()
+    }
+
+    internal fun pausePreview() {
+        preview?.value = CarData.State()
+        settings.unregisterListener(settingsListener)
+        voice.close()
+        stopInbox()
+    }
+
+    private val inboxAllowed: Boolean
+        get() = if (primary) ui.vehicle.value.drivingStatus?.value == 0 else previewActive
+
+    private var inboxJob: Job? = null
+
+    private fun stopInbox() {
+        inboxJob?.cancel()
+        inboxJob = null
+        ui.inbox?.close()
+        ui.inbox = null
+    }
+
+    // Only release bindings made for this inbox. A stock screen can share the same session.
+    private suspend fun observeMessageApps(inbox: AuraInbox) {
+        snapshotFlow {
+            carApps.filterValues { app ->
+                app.packageName in messagingApps && CarAppInfo.CATEGORY_MESSAGING in app.categories &&
+                    app.packageName !in settings.hiddenApps
+            }.keys.toSet()
+        }.collectLatest { ids ->
+            val owned = ids.filter { it !in connections && it !in finished }
+            val sources = ids.filterNot { it in finished }.mapNotNull(::connection)
+            try {
+                sources.forEach { it.connect() }
+                val format = android.text.format.DateFormat.getTimeFormat(context)
+                // ConversationItem equality ignores the callback. Observe each template replacement.
+                snapshotFlow {
+                    sources.flatMap { source ->
+                        source.inboxThreads(settings.groupMessages) { format.format(java.util.Date(it)) }
+                    } to Any()
+                }.collect { (items, _) ->
+                    if (inboxAllowed && settings.auraAppMessages && settings.auraMessages) {
+                        inbox.updateDirect(items)
+                    }
+                }
+            } finally {
+                inbox.updateDirect(emptyList())
+                for (id in owned) {
+                    val source = connections[id] ?: continue
+                    if (!source.shown && source in sources && ui.assistantAppId != id) {
+                        connections.remove(id)
+                        source.release()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startInbox() {
+        stopInbox()
+        val inbox = AuraInbox(settings.auraMessages, settings.auraSmsHistory,
+            retry = { if (ui.inbox != null) startInbox() },
+            openApp = { app ->
+                inboxAllowed && settings.auraMessages && !ui.drivingRestricted &&
+                    app.packageName in messagingApps && runCatching {
+                        val intent = context.packageManager.getLaunchIntentForPackage(app.packageName)
+                            ?: return@runCatching false
+                        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        true
+                    }.getOrDefault(false)
+            },
+            handoff = { app, number, body ->
+                inboxAllowed && settings.auraMessages && !ui.drivingRestricted &&
+                    context.openMessageDraft(app, number, body)
+            }) { thread, text ->
+            thread.conversation?.let { chat ->
+                if (!inboxAllowed || ui.drivingRestricted || !settings.auraMessages || !settings.auraAppMessages ||
+                    thread.app.packageName in settings.hiddenApps) return@AuraInbox false
+                if (connections.values.none {
+                    it.info.packageName == thread.app.packageName &&
+                        it.conversations(settings.groupMessages).any { item -> item === chat }
+                }) return@AuraInbox false
+                return@AuraInbox runCatching {
+                    chat.conversationCallbackDelegate.sendTextReply(text, CarAppConnection.templateDone)
+                    true
+                }.getOrDefault(false)
+            }
+            val post = thread.notification ?: return@AuraInbox !settings.auraMessages
+            settings.auraMessages && (!post.group || settings.groupMessages) && !ui.drivingRestricted &&
+                inboxAllowed &&
+                CarNotificationListener.instance?.quickReply(post, text) == true
+        }
+        ui.inbox = inbox
+        if (!inbox.live) return
+        inboxJob = scope.launch {
+            val parked = ui.vehicle.map { it.drivingStatus?.value == 0 }.distinctUntilChanged()
+            if (primary && settings.auraAppMessages) launch {
+                parked.collectLatest { allowed -> if (allowed) observeMessageApps(inbox) }
+            }
+            if (inbox.smsStatus != null) launch {
+                parked.collectLatest { allowed ->
+                    if (!allowed || !settings.auraSmsHistory || !settings.auraMessages ||
+                        !context.phoneAccess(android.Manifest.permission.READ_SMS)) {
+                        inbox.updateSms(null)
+                        return@collectLatest
+                    }
+                    context.smsHistory().collect { history ->
+                        val permitted = settings.auraMessages && settings.auraSmsHistory &&
+                            inboxAllowed &&
+                            context.phoneAccess(android.Manifest.permission.READ_SMS)
+                        inbox.updateSms(if (permitted) history else null)
+                    }
+                }
+            }
+            combine(parked, CarNotificationListener.changes) { allowed, _ -> allowed }.collectLatest { allowed ->
+                if (!allowed || !settings.auraMessages) {
+                    inbox.revoke()
+                    return@collectLatest
+                }
+                if (!CarNotificationListener.accessGranted(context)) {
+                    inbox.clearNotifications(InboxStatus.AccessRequired)
+                    return@collectLatest
+                }
+                val listener = CarNotificationListener.instance
+                if (listener == null) {
+                    inbox.clearNotifications(InboxStatus.Unavailable)
+                    CarNotificationListener.rebind(context)
+                    return@collectLatest
+                }
+                inbox.previews = settings.messageBanners && !settings.dndWhileDriving &&
+                    listener.currentInterruptionFilter == android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+                val (posts, names) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val posts = listener.parkedConversations(messagingApps.keys)
+                    val names = posts.orEmpty().filter {
+                        !it.group && it.packageName == ChatApp.GoogleMessages.packageName
+                    }.map { it.title }.distinct().mapNotNull { address ->
+                        context.contactName(address)?.let { address to it }
+                    }.toMap()
+                    posts to names
+                }
+                if (posts == null || listener !== CarNotificationListener.instance || !settings.auraMessages ||
+                    !CarNotificationListener.accessGranted(context) ||
+                    !inboxAllowed) {
+                    inbox.clearNotifications(InboxStatus.Unavailable)
+                } else {
+                    val format = android.text.format.DateFormat.getTimeFormat(context)
+                    inbox.update(posts, settings.groupMessages, { format.format(java.util.Date(it)) }, names)
+                }
+            }
+        }
+    }
+
     fun start() {
         running += this
         // Messages, directions and now playing all need the listener bound: make sure it is.
@@ -520,6 +720,17 @@ class CarRuntime(
         })
         scheduleMidnightRefresh()
         scope.launch { media.apps.collectLatest { refreshApps() } }
+        if (BuildConfig.AURA_DASHBOARD && primary) {
+            ui.youtube = YouTube(scope, context.getSharedPreferences("youtube", Context.MODE_PRIVATE),
+                usePhoneApp = { settings.auraYouTubeApp }) {
+                !stopped && !carDriving && !ui.drivingRestricted && ui.call == null &&
+                    ui.vehicle.value.drivingStatus?.value == 0
+            }
+            startInbox()
+        }
+        if (BuildConfig.AURA_DASHBOARD && primary && media is DefaultMediaHub) {
+            ui.music = AuraMusic(scope, media, ui)
+        }
         scope.launch { watchCalls() }
         // Parked-only launched apps stay paused while driving (not in passenger mode), on screen or not.
         scope.launch {
@@ -538,10 +749,7 @@ class CarRuntime(
         }
         scope.launch {
             media.playback.collectLatest { p ->
-                ui.nowPlaying = p?.let {
-                    NowPlaying(mediaId(it.packageName), it.title, listOf(it.artist, it.album).filter { s -> s.isNotBlank() }.joinToString(" · "),
-                        it.art, it.playing, it.positionMs, it.durationMs, it.sampledAtMs)
-                }
+                ui.nowPlaying = p?.let { NowPlaying(mediaId(it.packageName), it) }
                 if (p != null && ui.activeMediaAppId == null) ui.activeMediaAppId = mediaId(p.packageName)
             }
         }
@@ -549,6 +757,15 @@ class CarRuntime(
 
     fun stop() {
         stopped = true
+        preview?.value = CarData.State()
+        phoneStatus = null
+        ui.call = null
+        voice.projected = false
+        stopInbox()
+        ui.youtube?.interrupt()
+        ui.youtube = null
+        ui.music?.stop()
+        ui.music = null
         running.remove(this)
         HomeHub.stop(this)
         runCatching { context.unregisterReceiver(packageReceiver) }
@@ -694,7 +911,10 @@ class CarRuntime(
             else if (now - lastWeather > 30 * 60_000) {
                 val where = carLocation ?: DashboardInfo.phoneLocation(context)
                 if (where != null) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { DashboardInfo.weather(where) }?.let { ui.weather = it; lastWeather = now }
+                    val cityContext = context.takeIf { BuildConfig.AURA_DASHBOARD && primary && settings.showWeather }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        DashboardInfo.weather(where, cityContext)
+                    }?.let { ui.weather = it; lastWeather = now }
                 }
             }
             ui.nextEvents = if (DashCard.CALENDAR in ui.dashboardCards)
@@ -766,20 +986,36 @@ class CarRuntime(
         ui.screen = CarScreen.App(entry.id)
     }
 
+    @Volatile internal var phoneStatus: PhoneStatusBridge? = null
+
     /** Phone calls for the car's call card: polled, as no telephony listener needs fewer permissions. */
     private suspend fun watchCalls() {
         var since = 0L
         var last = TelephonyManager.CALL_STATE_IDLE
-        while (true) {
+        while (!stopped) {
             val state = Calls.state(context)
-            if (state != last) { since = System.currentTimeMillis(); last = state }
-            val name = CarNotificationListener.caller.value
+            if (state != last) { since = android.os.SystemClock.elapsedRealtime(); last = state }
+            val caller = phoneStatus?.caller?.takeIf {
+                BuildConfig.AURA_DASHBOARD && !ui.drivingRestricted && ui.vehicle.value.drivingStatus?.value == 0 &&
+                    it.ringing == (state == TelephonyManager.CALL_STATE_RINGING)
+            }
+            val name = caller?.name ?: CarNotificationListener.caller.value
+            val listener = CarNotificationListener.instance
+            val photo = caller?.photo ?: listener?.callerPhoto
             val call = when (state) {
-                TelephonyManager.CALL_STATE_RINGING -> CarCall(ringing = true, name = name ?: context.getString(R.string.phone_incoming_call), sinceMs = since)
-                TelephonyManager.CALL_STATE_OFFHOOK -> CarCall(ringing = false, name = name ?: context.getString(R.string.phone_call_fallback_name), sinceMs = since)
+                TelephonyManager.CALL_STATE_RINGING -> CarCall(ringing = true, name = name ?: context.getString(R.string.phone_incoming_call), sinceMs = since, photo = photo)
+                TelephonyManager.CALL_STATE_OFFHOOK -> CarCall(ringing = false, name = name ?: context.getString(R.string.phone_call_fallback_name), sinceMs = since,
+                    photo = photo, mute = listener?.callMute, muted = listener?.muted == true)
                 else -> null
             }
-            if (call != ui.call) ui.call = call
+            if ((call == null) != (ui.call == null)) {
+                if (call != null) {
+                    ui.youtube?.interrupt()
+                    voice.close()
+                }
+                ui.music?.callChanged(call != null)
+            }
+            ui.call = call
             kotlinx.coroutines.delay(if (state == TelephonyManager.CALL_STATE_IDLE) 1_500 else 500)
         }
     }
@@ -870,7 +1106,7 @@ class CarRuntime(
         if ((ui.screen as? CarScreen.App)?.appId != NOTIFICATIONS_ID) ui.unseen++
     }
 
-    fun notice(title: String, text: String, icon: Bitmap? = null, durationMs: Long = 4_000, actions: List<Pair<String, () -> Unit>> = emptyList(), message: Boolean = false) {
+    fun notice(title: String, text: String, icon: Bitmap? = null, durationMs: Long = 4_000, actions: List<Pair<String, () -> Unit>> = emptyList(), message: CarNotificationListener.Message? = null) {
         val n = CarNotice("n${++noticeSeq}", title, text, icon, actions, message = message)
         ui.notices.add(n)
         main.postDelayed({ ui.notices.remove(n) }, durationMs)
@@ -923,8 +1159,18 @@ class CarRuntime(
         override fun mediaNext() = media.next()
         override fun mediaPrevious() = media.previous()
         override fun dismissNotice(notice: CarNotice) { ui.notices.remove(notice) }
+        override fun placeCall(number: String): Boolean {
+            val target = dialNumber(number) ?: return false
+            if (!BuildConfig.AURA_DASHBOARD || !primary || stopped || ui.drivingRestricted ||
+                ui.vehicle.value.drivingStatus?.value != 0 || ui.call != null) return false
+            return Calls.placeFromDashboard(context, target)
+        }
         override fun answerCall() = Calls.answer(context)
         override fun endCall() = Calls.end(context)
+        override fun toggleCallMute(call: CarCall) {
+            if (ui.call != call || Calls.state(context) != TelephonyManager.CALL_STATE_OFFHOOK) return
+            call.mute?.let { CarNotificationListener.instance?.toggleCallMute(it) }
+        }
         override fun navigateTo(place: String) {
             if (!this@CarRuntime.navigateTo(place)) notice(context.getString(R.string.notif_navigation_title), context.getString(R.string.notif_navigation_no_app_text))
         }
@@ -978,6 +1224,7 @@ class CarRuntime(
      * [CarUiState.assistantStandalonePkg]), parked only like other launched phone apps.
      */
     fun assistant() {
+        if (voice.press()) return
         onAssistant?.invoke()
         // A press while the assistant is on stops it, like Back (unless the chosen style is the red
         // stop with the voice button asking again): the assistant opened on the car screen closes, the
@@ -1058,6 +1305,7 @@ class CarRuntime(
 
     /** Back key from the car: applies to the focused pane while split, the one app otherwise. */
     fun back() {
+        if (voice.close()) return
         if (ui.assistantStandalonePkg != null) { ui.assistantStandalonePkg = null; return }
         if (ui.assistantAppId != null) { stopAssistant(); return }
         val secondaryId = ui.secondaryAppId
@@ -1133,6 +1381,7 @@ class CarRuntime(
                         val entry = ui.app(ui.assistantAppId)
                         val conn = entry?.let { shownConnection(it.id) }
                         val standalonePkg = ui.assistantStandalonePkg
+                        voice.Overlay(mod)
                         if (entry != null && conn != null) {
                             AssistantBar(entry, conn, this, mod,
                                 onClose = { ui.assistantAppId = null },
