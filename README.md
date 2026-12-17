@@ -10,11 +10,24 @@ Aura is an experimental fork of [AARE 1.6.0](UPSTREAM.md) for compatible Android
 
 [Try the browser prototype](#try-aura) · [Build for Android](docs/getting-started.md) · [Explore the design](DESIGN.md)
 
-## A dashboard you can make your own
+## On the dashboard
 
 Set a photo from your phone, glance at weather or what’s playing, then swipe to a two-app workspace. Keep a favorite app in place and give either pane more room from the dock.
 
-![Two Aura interface mockups. Home shows a mountain wallpaper, clock, weather and Now Playing. The split workspace shows a map beside music controls.](docs/readme/workspaces.svg)
+<table>
+  <tr>
+    <td width="50%"><img src="https://github.com/lkuich/aura/releases/download/dashboard-screenshots/home.webp" alt="Aura Home with a lake wallpaper, clock, unread message icons and app dock"><br><strong>Home</strong></td>
+    <td width="50%"><img src="https://github.com/lkuich/aura/releases/download/dashboard-screenshots/navigation.webp" alt="Mapbox showing downtown Vancouver beside the unified message inbox"><br><strong>Navigation and inbox</strong></td>
+  </tr>
+  <tr>
+    <td><img src="https://github.com/lkuich/aura/releases/download/dashboard-screenshots/messages.webp" alt="A sample WhatsApp conversation in the wider pane with the map still visible"><br><strong>Messages</strong></td>
+    <td><img src="https://github.com/lkuich/aura/releases/download/dashboard-screenshots/youtube.webp" alt="YouTube’s public video catalogue beside the map while parked"><br><strong>YouTube while parked</strong></td>
+  </tr>
+</table>
+
+Captured from the Android app projecting to a desktop head unit in Park. Messages uses sample conversations. [Full-resolution screenshots](https://github.com/lkuich/aura/releases/tag/dashboard-screenshots)
+
+## Features
 
 | Feature | What you can do |
 | --- | --- |

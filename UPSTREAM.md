@@ -56,7 +56,7 @@ The parked player uses Android media sessions and the [Spotify Web API](https://
 
 ## Distribution
 
-2026-12-17 · The inherited tag release job runs only in `prototux/AARE`. The fork's CI builds and tests source without publishing GitHub releases. The README cover is generated concept art. The dashboard and split workspace are illustrated mockups.
+2026-12-17 · The inherited tag release job runs only in `prototux/AARE`. The fork's CI builds and tests source without publishing GitHub releases. The README cover is generated concept art. The [dashboard screenshots](https://github.com/lkuich/aura/releases/tag/dashboard-screenshots) show the Aura debug app on an API 36.1 emulator projecting to the desktop head unit at 1920×1080, with sample conversations and the public YouTube catalogue.
 
 AARE and the [aasdk-derived definitions](aap/src/main/proto/NOTICE.md) use [GPL-3.0-or-later](LICENSE). Retain notices, attribution, warranty disclaimers and the GPL. Mark modified versions with the nature and date of changes. If conveying a derivative, license the covered work under the GPL and provide recipients corresponding source including build scripts through a compliant method. Assess installation information obligations if shipping a covered user product. Preserve the [DSEG font license](app/src/main/assets/licenses/DSEG-LICENSE.txt) and review bundled third-party terms. Android Auto branding, Google services and certificate rights require separate review.
 
