@@ -4,9 +4,11 @@
 
 Aura is an experimental fork of [AARE 1.6.0](UPSTREAM.md) for compatible Android Auto head units. It adds a customizable parked dashboard, a two-app workspace, and an Android companion for setup.
 
-![Aura concept artwork showing a split-screen dashboard in a car overlooking a coastal road](docs/readme/hero.jpg)
+[![Watch the Aura concept film in the Lexus LC 500](docs/readme/hero.jpg)](https://lkuich.github.io/aura/)
 
-[**Try the browser prototype**](#try-aura) · [**Build for Android**](docs/getting-started.md) · [**Explore the design**](DESIGN.md)
+[**▶ Watch Aura in the Lexus LC 500**](https://lkuich.github.io/aura/) · 44 seconds · [1080p MP4](https://lkuich.github.io/aura/Aura-LC-500.mp4)
+
+[Try the browser prototype](#try-aura) · [Build for Android](docs/getting-started.md) · [Explore the design](DESIGN.md)
 
 ## A dashboard you can make your own
 
